@@ -859,7 +859,8 @@ class EncounterMechanicsApp extends Application {
 }
 
 function addSceneControl(controls) {
-  return; // кнопка переехала в группу 🔥 Burn (BurnHub)
+  if (game.modules.get("burnhub")?.active) return; // с BurnHub кнопка в папке 🔥 Burn
+  if (!game.user.isGM) return; // без BurnHub — своя кнопка (как раньше, только ГМ)
   const tool = {
     name: "encounter-mechanics",
     title: i18n("Controls.Open"),
