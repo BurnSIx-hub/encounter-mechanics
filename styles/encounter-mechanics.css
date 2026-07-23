@@ -1,0 +1,58 @@
+.encounter-mechanics .window-content {
+  padding: 10px;
+}
+
+.em-app {
+  display: grid;
+  gap: 10px;
+}
+
+.em-card {
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 6px;
+  padding: 9px;
+  background: rgba(0, 0, 0, 0.18);
+}
+
+.em-card h2,
+.em-card h3 {
+  margin: 0 0 6px;
+}
+
+.em-card p {
+  margin: 0;
+  color: var(--color-text-light-6);
+}
+
+.em-grid {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) minmax(120px, 1fr);
+  gap: 4px 10px;
+  align-items: center;
+}
+
+.em-grid span {
+  color: var(--color-text-light-6);
+}
+
+.em-grid strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.em-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.em-actions button,
+.em-settings button {
+  min-height: 30px;
+}
+
+.em-warning {
+  color: #ffb3b3;
+  font-weight: 700;
+}

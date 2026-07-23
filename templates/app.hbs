@@ -1,0 +1,86 @@
+<section class="em-app">
+  {{#unless isGM}}
+    <p class="em-warning">{{localize "encounter-mechanics.App.GmOnly"}}</p>
+  {{/unless}}
+
+  <div class="em-card">
+    <h2>{{localize "encounter-mechanics.BodyCluster.Title"}}</h2>
+    <p>{{localize "encounter-mechanics.BodyCluster.Description"}}</p>
+  </div>
+
+  <div class="em-card">
+    <h3>{{localize "encounter-mechanics.App.SelectedToken"}}</h3>
+    <div class="em-grid">
+      <span>{{localize "encounter-mechanics.App.Token"}}</span>
+      <strong>{{selectedName}}</strong>
+      <span>{{localize "encounter-mechanics.App.Hp"}}</span>
+      <strong>{{hpValue}} / {{hpMax}}</strong>
+      <span>{{localize "encounter-mechanics.App.BaseHp"}}</span>
+      <strong>{{baseMaxHp}}</strong>
+      <span>{{localize "encounter-mechanics.App.Attached"}}</span>
+      <strong>{{attachedBodies}}</strong>
+      <span>{{localize "encounter-mechanics.App.Detached"}}</span>
+      <strong>{{detachedBodies}}</strong>
+    </div>
+  </div>
+
+  <div class="em-actions">
+    <button type="button" data-action="bind-boss">
+      <i class="fas fa-link"></i> {{localize "encounter-mechanics.Actions.BindBoss"}}
+    </button>
+    <button type="button" data-action="dash">
+      <i class="fas fa-person-running"></i> {{localize "encounter-mechanics.Actions.Dash"}}
+    </button>
+    <button type="button" data-action="shed-one">
+      <i class="fas fa-minus"></i> {{localize "encounter-mechanics.Actions.ShedOne"}}
+    </button>
+    <button type="button" data-action="spawn-one">
+      <i class="fas fa-plus"></i> {{localize "encounter-mechanics.Actions.SpawnOne"}}
+    </button>
+    <button type="button" data-action="advance">
+      <i class="fas fa-arrows-turn-to-dots"></i> {{localize "encounter-mechanics.Actions.AdvanceBodies"}}
+    </button>
+    <button type="button" data-action="return-adjacent">
+      <i class="fas fa-compress"></i> {{localize "encounter-mechanics.Actions.ReturnAdjacent"}}
+    </button>
+    <button type="button" data-action="recalc">
+      <i class="fas fa-calculator"></i> {{localize "encounter-mechanics.Actions.Recalculate"}}
+    </button>
+    <button type="button" data-action="reset">
+      <i class="fas fa-rotate-left"></i> {{localize "encounter-mechanics.Actions.Reset"}}
+    </button>
+  </div>
+
+  <div class="em-card em-settings">
+    <h3>{{localize "encounter-mechanics.App.CurrentSettings"}}</h3>
+    <div class="em-grid">
+      <span>{{localize "encounter-mechanics.Settings.BodyActorName.Short"}}</span>
+      <strong>{{settings.bodyActorName}}</strong>
+      <span>{{localize "encounter-mechanics.Settings.HpPerBody.Short"}}</span>
+      <strong>{{settings.hpPerBody}}</strong>
+      <span>{{localize "encounter-mechanics.Settings.InitialBodies.Short"}}</span>
+      <strong>{{settings.initialBodies}}</strong>
+      <span>{{localize "encounter-mechanics.Settings.ShedFormula.Short"}}</span>
+      <strong>{{settings.shedFormula}}</strong>
+      <span>{{localize "encounter-mechanics.Settings.AutoShedOnFastMove.Short"}}</span>
+      <strong>{{settings.autoShedOnFastMove}}</strong>
+      <span>{{localize "encounter-mechanics.Settings.FastMoveDistance.Short"}}</span>
+      <strong>{{settings.fastMoveDistance}}</strong>
+      <span>{{localize "encounter-mechanics.Settings.BodySpeed.Short"}}</span>
+      <strong>{{settings.bodySpeed}}</strong>
+      <span>{{localize "encounter-mechanics.Settings.ReturnDistance.Short"}}</span>
+      <strong>{{settings.returnDistance}}</strong>
+    </div>
+    <button type="button" data-action="open-settings">
+      <i class="fas fa-cog"></i> {{localize "encounter-mechanics.Actions.OpenSettings"}}
+    </button>
+    {{#if settings.canCreateDefaultActor}}
+      <button type="button" data-action="create-boss-actor">
+        <i class="fas fa-crown"></i> {{localize "encounter-mechanics.Actions.CreateBossActor"}}
+      </button>
+      <button type="button" data-action="create-body-actor">
+        <i class="fas fa-user-plus"></i> {{localize "encounter-mechanics.Actions.CreateBodyActor"}}
+      </button>
+    {{/if}}
+  </div>
+</section>
