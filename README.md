@@ -1,28 +1,38 @@
-# Encounter Mechanics
+# 🔥 Encounter Mechanics
 
-GM tools for unique Foundry VTT encounter and boss mechanics.
+Модуль Foundry VTT 14 для dnd5e 6: считает сложность боя по **текущему** состоянию отряда, подбирает врагов из твоих библиотек и собирает «Столкновение». Открывается плиткой «Энкаунтеры» в группе «🔥 Burn» (нужен BurnHub). Только для ГМа.
 
-## Body Cluster
+## Бой
 
-First included mechanic: a boss made of bodies.
+- **Отряд.** Перетащи персонажей или группу dnd5e. У каждого полоска готовности и причина: хиты, кости хитов, ячейки, ресурсы, истощение, состояния. Меняется сразу, когда меняется лист.
+- **Сложность.** Две шкалы: «в полной силе» и «сейчас». Правила 2024 (бюджет по уровню каждого персонажа) или 2014 (четыре порога, множитель за число врагов, поправка на размер отряда).
+- **Ваншот.** Что будет, если все враги ударят одного: ожидаемый урон и «если всё попадёт». Учтены КД, криты, спасброски, сопротивления, мультиатака, бонусные и легендарные действия, ячейки старших кругов и снаряды, посланные в одну цель. Не учтены преимущество, ауры и реакции. Что не разобралось, помечено. «Ваншот» — хватит одного врага; «если все на одного» — только общими силами.
+- **Подбор.** Сложность, состав (босс, босс со свитой, равные, стая) и до пяти вариантов. Врага можно закрепить, заменить, запретить или поправить количество.
+- **VS.** Галочка в подборе: на месте уже дерутся, и кто-то встанет за отряд. Союзники — нейтралы и дружелюбные из мира и добрые из библиотек; под чертой «VS». Вклад считается по делу: сколько хитов врагов снимут за три раунда и какую долю ударов примут; половина суммы этих долей вычитается из опыта врагов (вес правится). В актёре «Столкновение» опыта не дают и ставятся дружелюбными токенами.
+- **Столкновение.** Создаёт актёра dnd5e «Столкновение» в папке «🔥 Столкновения» и по кнопке расставляет токены. «Что на кону» и «След в мире» видит только ГМ.
 
-- Bind a selected token as the boss.
-- Each attached body increases the boss maximum HP.
-- Fast movement or the Dash button sheds bodies.
-- Detached body tokens crawl back toward the boss.
-- If a body reaches the boss, it merges back and can heal the boss.
+## Библиотеки и фильтры
 
-## Quick Start
+Компендиумы Actor и актёры мира (только враждебные и без связи с токеном: союзники, нейтралы и именные в подбор не идут). Заброшенные `fifthpendium`, `fifthpendium-homebrewery` и служебные `chris-premades`, `ActiveAuras`, `gambits-premades`, `jb2a_patreon`, `burn-wow-fx` выключены, пока не включишь. Одинаковые существа склеиваются по английскому имени («Скелет [Skeleton]», «Скелет / Skeleton»). Существа без показателя опасности не предлагаются. Добрые во враги не идут, пока не снимешь галочку; именные берутся только поодиночке.
 
-1. Enable the module in Foundry.
-2. Open the token controls and click **Encounter Mechanics**.
-3. Create or configure the detached body actor.
-4. Select the boss token.
-5. Click **Bind Selected as Boss**.
-6. Use **Dash: Shed Bodies** or move the bound boss quickly across the scene.
+## Веса готовности
 
-## Notes
+Официальной формулы готовности нет, это оценка. Все доли по классам, цену ячеек, истощение и состояния можно править на вкладке. Вес костей хитов зависит от самой кости (к6 — 4, к8 — 6, к10 — 8, к12 — 10). Класса нет в списке — берётся строка по тому, как он колдует, и вес по его кости.
 
-- Automatic HP changes currently use `system.attributes.hp`, which fits D&D5e-style actors.
-- The default detached body actor helper is available only in the D&D5e system.
-- RU and EN localizations are included.
+## Скопление тел
+
+Босс из тел: быстрый ход или «Рывок» отрывает тела и снижает хиты, тела ползут обратно и сливаются с боссом. Выбери токен, нажми «Назначить выбранного боссом».
+
+## Проверка
+
+```
+node tools/selftest.mjs
+```
+
+Считающее ядро лежит в `scripts/core` и не зависит от Foundry.
+
+---
+
+## English
+
+Foundry VTT 14 / dnd5e 6 module. Encounter difficulty by the party's current state (2024 budget or 2014 thresholds), a one-shot check, a creature builder over your own compendiums with filters, dnd5e Encounter actors, and the Body Cluster boss. Readiness is an estimate: there is no official formula, and every weight can be edited.

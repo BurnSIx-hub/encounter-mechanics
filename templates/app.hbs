@@ -1,86 +1,276 @@
-<section class="em-app">
-  {{#unless isGM}}
-    <p class="em-warning">{{localize "encounter-mechanics.App.GmOnly"}}</p>
-  {{/unless}}
+<section class="em-root">
+  <nav class="em-tabs">
+    {{#each tabs}}<a class="em-tab {{#if active}}active{{/if}}" data-action="openTab" data-tab="{{id}}">{{label}}</a>{{/each}}
+  </nav>
 
-  <div class="em-card">
-    <h2>{{localize "encounter-mechanics.BodyCluster.Title"}}</h2>
-    <p>{{localize "encounter-mechanics.BodyCluster.Description"}}</p>
-  </div>
+  {{#if is.battle}}
+  <div class="em-battle">
+    <div class="em-col em-party" data-drop="party">
+      <header class="em-head">
+        <h3>{{localize "encounter-mechanics.Battle.Party"}}</h3>
+        {{#if groups.length}}
+        <select id="em-group" data-field="group">
+          <option value="">{{localize "encounter-mechanics.Battle.TakeGroup"}}</option>
+          {{#each groups}}<option value="{{uuid}}">{{name}} ({{count}})</option>{{/each}}
+        </select>
+        {{/if}}
+      </header>
+      {{#each party}}
+      <article class="em-card em-pc" data-uuid="{{uuid}}">
+        <img class="em-subject em-subject-pc" src="{{img}}" data-alt="{{alt}}" alt="" data-action="openActor" decoding="async">
+        <div class="em-pc-body">
+          <div class="em-row"><b class="em-grow">{{name}}</b><b class="em-nowrap">{{pct}} %</b>
+            <a class="em-icon" data-action="removePC" data-tooltip="{{localize 'encounter-mechanics.Battle.Remove'}}"><i class="fa-solid fa-xmark"></i></a></div>
+          <div class="em-muted em-small">{{line}}</div>
+          <div class="em-bar"><i class="{{cls}}" style="width:{{pct}}%"></i></div>
+          <div class="em-small em-why">
+            {{#each parts}}<span>{{text}}{{#if lost}}: <em>{{lost}}</em>{{/if}}</span>{{/each}}
+            {{#each factors}}<span class="em-bad">{{this}}</span>{{/each}}
+          </div>
+        </div>
+      </article>
+      {{/each}}
+      <div class="em-dropzone em-small">{{localize "encounter-mechanics.Battle.DropParty"}}</div>
+    </div>
 
-  <div class="em-card">
-    <h3>{{localize "encounter-mechanics.App.SelectedToken"}}</h3>
-    <div class="em-grid">
-      <span>{{localize "encounter-mechanics.App.Token"}}</span>
-      <strong>{{selectedName}}</strong>
-      <span>{{localize "encounter-mechanics.App.Hp"}}</span>
-      <strong>{{hpValue}} / {{hpMax}}</strong>
-      <span>{{localize "encounter-mechanics.App.BaseHp"}}</span>
-      <strong>{{baseMaxHp}}</strong>
-      <span>{{localize "encounter-mechanics.App.Attached"}}</span>
-      <strong>{{attachedBodies}}</strong>
-      <span>{{localize "encounter-mechanics.App.Detached"}}</span>
-      <strong>{{detachedBodies}}</strong>
+    <div class="em-col em-fight" data-drop="foes">
+      <header class="em-head">
+        <h3>{{localize "encounter-mechanics.Battle.Encounter"}}</h3>
+        <div class="em-seg">
+          <button type="button" data-action="set" data-key="rules" data-value="2024" class="{{#if rules.is2024}}on{{/if}}">{{localize "encounter-mechanics.Battle.Rules2024"}}</button>
+          <button type="button" data-action="set" data-key="rules" data-value="2014" class="{{#if rules.is2014}}on{{/if}}">2014</button>
+        </div>
+      </header>
+
+      <div class="em-two">
+        {{#each gauges}}
+        <div class="em-card em-gauge" data-gauge="{{key}}">
+          <div class="em-muted">{{title}}</div>
+          <div class="em-verdict d-{{cls}}">{{label}}</div>
+          <div class="em-scale">{{#each bands}}<i class="{{cls}}" style="width:{{width}}%"></i>{{/each}}<u style="left:{{pos}}%"></u><em style="left:clamp(14px, {{pos}}%, calc(100% - 18px))">{{value}}</em></div>
+          <div class="em-ticks em-small em-muted">{{#each ticks}}<span>{{text}}</span>{{/each}}</div>
+        </div>
+        {{/each}}
+      </div>
+      {{#if multText}}<div class="em-small em-muted">{{multText}}</div>{{/if}}
+      <div class="em-small em-muted">{{localize "encounter-mechanics.Battle.Estimate"}}</div>
+
+      {{#each foes}}
+      <article class="em-foe" data-foe="{{i}}" data-uuid="{{uuid}}" data-key="{{key}}" data-name="{{name}}">
+        <a class="em-icon em-pin {{#if locked}}on{{/if}}" data-action="foeLock" data-tooltip="{{localize 'encounter-mechanics.Battle.Lock'}}"><i class="fa-solid fa-thumbtack"></i></a>
+        <img class="em-subject em-subject-foe" src="{{img}}" data-alt="{{alt}}" alt="" data-action="openActor" decoding="async">
+        <div class="em-grow">
+          <b class="em-name">{{name}}</b>
+          <div class="em-small em-muted">{{info}}</div>
+          <div class="em-small em-muted">{{attacks}}</div>
+          {{#if notes}}<div class="em-small em-warn-text"><i class="fa-solid fa-circle-question"></i> {{notes}}</div>{{/if}}
+        </div>
+        <div class="em-qty">
+          <button type="button" data-action="foeQty" data-by="-1">−</button>
+          <input id="em-qty-{{i}}" type="number" min="1" max="60" value="{{qty}}" data-field="qty.{{i}}">
+          <button type="button" data-action="foeQty" data-by="1">+</button>
+        </div>
+        <button type="button" class="em-btn" data-action="foeReplace"><i class="fa-solid fa-rotate"></i> <span>{{localize "encounter-mechanics.Battle.Replace"}}</span></button>
+        <a class="em-icon" data-action="swapSide" data-tooltip="{{localize 'encounter-mechanics.Battle.Swap'}}"><i class="fa-solid fa-right-left"></i></a>
+        <a class="em-icon" data-action="ban" data-tooltip="{{localize 'encounter-mechanics.Pick.Ban'}}"><i class="fa-solid fa-ban"></i></a>
+        <a class="em-icon" data-action="foeRemove" data-tooltip="{{localize 'encounter-mechanics.Battle.Remove'}}"><i class="fa-solid fa-xmark"></i></a>
+      </article>
+      {{/each}}
+      {{#if hasAllies}}
+      <div class="em-vs"><span>VS</span></div>
+      {{#each allies}}
+      <article class="em-foe em-ally" data-foe="{{i}}" data-uuid="{{uuid}}" data-key="{{key}}" data-name="{{name}}">
+        <a class="em-icon em-pin {{#if locked}}on{{/if}}" data-action="foeLock" data-tooltip="{{localize 'encounter-mechanics.Battle.Lock'}}"><i class="fa-solid fa-thumbtack"></i></a>
+        <img class="em-subject em-subject-foe" src="{{img}}" data-alt="{{alt}}" alt="" data-action="openActor" decoding="async">
+        <div class="em-grow">
+          <b class="em-name">{{name}}</b>
+          <div class="em-small em-muted">{{info}}</div>
+          <div class="em-small em-muted">{{attacks}}</div>
+          {{#if notes}}<div class="em-small em-warn-text"><i class="fa-solid fa-circle-question"></i> {{notes}}</div>{{/if}}
+        </div>
+        <div class="em-qty">
+          <button type="button" data-action="foeQty" data-by="-1">−</button>
+          <input id="em-qty-{{i}}" type="number" min="1" max="60" value="{{qty}}" data-field="qty.{{i}}">
+          <button type="button" data-action="foeQty" data-by="1">+</button>
+        </div>
+        <button type="button" class="em-btn" data-action="foeReplace"><i class="fa-solid fa-rotate"></i> <span>{{localize "encounter-mechanics.Battle.Replace"}}</span></button>
+        <a class="em-icon" data-action="swapSide" data-tooltip="{{localize 'encounter-mechanics.Battle.Swap'}}"><i class="fa-solid fa-right-left"></i></a>
+        <a class="em-icon" data-action="ban" data-tooltip="{{localize 'encounter-mechanics.Pick.Ban'}}"><i class="fa-solid fa-ban"></i></a>
+        <a class="em-icon" data-action="foeRemove" data-tooltip="{{localize 'encounter-mechanics.Battle.Remove'}}"><i class="fa-solid fa-xmark"></i></a>
+      </article>
+      {{/each}}
+      <div class="em-small em-muted">{{reliefText}}</div>
+      {{/if}}
+      <div class="em-dropzone em-small">{{localize "encounter-mechanics.Battle.DropFoe"}}</div>
+
+      {{#if shot}}
+      <div class="em-card em-shot {{#if shot.danger}}danger{{/if}}{{#if shot.warn}}warn{{/if}}">
+        <b>{{#if shot.danger}}<i class="fa-solid fa-triangle-exclamation"></i>{{else if shot.warn}}<i class="fa-solid fa-users"></i>{{else}}<i class="fa-solid fa-shield"></i>{{/if}} {{shot.title}}</b>
+        <table class="em-small">
+          <thead><tr><th>{{localize "encounter-mechanics.Shot.AllOnOne"}}</th><th class="n">{{shot.hpHead}}</th><th class="n">{{localize "encounter-mechanics.Shot.Expected"}}</th><th class="n">{{localize "encounter-mechanics.Shot.Full"}}</th><th></th></tr></thead>
+          <tbody>
+            {{#each shot.rows}}<tr class="{{#if kill}}kill{{/if}} {{#if maybe}}maybe{{/if}}"><td>{{name}}</td><td class="n">{{hp}}</td><td class="n x">{{expected}}</td><td class="n f">{{full}}</td><td class="em-muted">{{note}}</td></tr>{{/each}}
+          </tbody>
+        </table>
+        <div class="em-small em-muted">{{shot.coverage}} {{localize "encounter-mechanics.Shot.Limits"}}</div>
+        {{#each shot.unread}}<div class="em-small em-warn-text"><i class="fa-solid fa-circle-question"></i> {{name}}: {{why}}</div>{{/each}}
+      </div>
+      {{/if}}
+
+      <div class="em-two">
+        <label class="em-field"><span class="em-small em-muted">{{localize "encounter-mechanics.Battle.Stake"}}</span><textarea id="em-stake" data-field="stake" rows="2">{{draft.stake}}</textarea></label>
+        <label class="em-field"><span class="em-small em-muted">{{localize "encounter-mechanics.Battle.Trace"}}</span><textarea id="em-trace" data-field="trace" rows="2">{{draft.trace}}</textarea></label>
+      </div>
+      {{!-- Место под добычу: следующий этап --}}
+      <div class="em-loot" data-slot="loot"></div>
+      <footer class="em-row em-foot">
+        <input id="em-name" class="em-grow" type="text" data-field="name" value="{{draft.name}}" placeholder="{{autoName}}">
+        {{#if hasFoes}}<button type="button" class="em-btn" data-action="clearFoes">{{localize "encounter-mechanics.Encounter.New"}}</button>{{/if}}
+        <button type="button" class="em-btn" data-action="create" {{#unless hasFoes}}disabled{{/unless}}>{{#if saved}}{{localize "encounter-mechanics.Encounter.Update"}}{{else}}{{localize "encounter-mechanics.Encounter.Create"}}{{/if}}</button>
+        <button type="button" class="em-btn primary" data-action="place" {{#unless hasFoes}}disabled{{/unless}}>{{#if saved}}{{localize "encounter-mechanics.Encounter.UpdatePlace"}}{{else}}{{localize "encounter-mechanics.Encounter.CreatePlace"}}{{/if}}</button>
+      </footer>
+    </div>
+
+    <div class="em-col em-pick">
+      <header class="em-head"><h3>{{localize "encounter-mechanics.Pick.Title"}}</h3></header>
+      <span class="em-small em-muted">{{localize "encounter-mechanics.Pick.Difficulty"}}</span>
+      <div class="em-seg">{{#each pick.targets}}<button type="button" data-action="set" data-key="target" data-value="{{id}}" class="{{#if on}}on{{/if}}">{{label}}</button>{{/each}}</div>
+      <span class="em-small em-muted">{{localize "encounter-mechanics.Pick.Basis"}}</span>
+      <div class="em-seg">{{#each pick.basis}}<button type="button" data-action="set" data-key="basis" data-value="{{id}}" class="{{#if on}}on{{/if}}">{{label}}</button>{{/each}}</div>
+      <span class="em-small em-muted">{{localize "encounter-mechanics.Pick.Composition"}}</span>
+      <div class="em-seg">{{#each pick.comps}}<button type="button" data-action="set" data-key="composition" data-value="{{id}}" class="{{#if on}}on{{/if}}">{{label}}</button>{{/each}}</div>
+      <div class="em-two em-tight">
+        <label class="em-field"><span class="em-small em-muted">{{localize "encounter-mechanics.Filter.crMin"}}</span><input id="em-crmin" type="text" data-field="f.crMin" value="{{pick.crMin}}" placeholder="0"></label>
+        <label class="em-field"><span class="em-small em-muted">{{localize "encounter-mechanics.Filter.crMax"}}</span><input id="em-crmax" type="text" data-field="f.crMax" value="{{pick.crMax}}" placeholder="30"></label>
+      </div>
+      <label class="em-field"><span class="em-small em-muted">{{localize "encounter-mechanics.Filter.habitats"}}</span>
+        <select id="em-habitat" data-field="f.habitats"><option value="">{{localize "encounter-mechanics.Pick.Any"}}</option>{{#if pick.habitat.many}}<option value="__many" selected>{{pick.habitat.many}}</option>{{/if}}{{#each pick.habitat.options}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select></label>
+      <div class="em-two em-tight">
+        <label class="em-field"><span class="em-small em-muted">{{localize "encounter-mechanics.Filter.types"}}</span>
+          <select id="em-type" data-field="f.types"><option value="">{{localize "encounter-mechanics.Pick.Any"}}</option>{{#if pick.type.many}}<option value="__many" selected>{{pick.type.many}}</option>{{/if}}{{#each pick.type.options}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select></label>
+        <label class="em-field"><span class="em-small em-muted">{{localize "encounter-mechanics.Filter.sizes"}}</span>
+          <select id="em-size" data-field="f.sizes"><option value="">{{localize "encounter-mechanics.Pick.Any"}}</option>{{#if pick.size.many}}<option value="__many" selected>{{pick.size.many}}</option>{{/if}}{{#each pick.size.options}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select></label>
+      </div>
+      <label class="em-check em-small"><input id="em-vs" type="checkbox" data-field="vs" {{#if pick.vs}}checked{{/if}}> {{localize "encounter-mechanics.Pick.VS"}}</label>
+      {{#if pick.vs}}<div class="em-seg">{{#each pick.allyFrom}}<button type="button" data-action="set" data-key="allyFrom" data-value="{{id}}" class="{{#if on}}on{{/if}}">{{label}}</button>{{/each}}</div>{{/if}}
+      <label class="em-check em-small"><input id="em-safe" type="checkbox" data-field="safeFirst" {{#if pick.safeFirst}}checked{{/if}}> {{localize "encounter-mechanics.Pick.SafeFirst"}}</label>
+      <div class="em-row"><span class="em-small em-muted em-grow">{{pick.count}}</span>
+        <button type="button" class="em-btn primary" data-action="build" {{#unless pick.can}}disabled{{/unless}}>{{#if pick.busy}}<i class="fa-solid fa-spinner fa-spin"></i>{{/if}} {{localize "encounter-mechanics.Pick.Build"}}</button></div>
+      {{#unless hasParty}}<div class="em-small em-warn-text">{{localize "encounter-mechanics.Pick.NeedParty"}}</div>{{/unless}}
+      {{#if pick.empty}}<div class="em-small em-warn-text">{{localize "encounter-mechanics.Pick.Empty"}}</div>{{/if}}
+      {{#if pick.outcome}}<div class="em-card em-small em-outcome {{#if pick.grim}}grim{{/if}}"><i class="fa-solid fa-eye"></i> {{pick.outcome}}</div>{{/if}}
+      {{#each pick.variants}}
+      <article class="em-card em-variant {{#if on}}on{{/if}}" data-variant="{{i}}">
+        <div class="em-row"><b class="em-grow">{{title}}</b><button type="button" class="em-btn" data-action="take" data-i="{{i}}">{{localize "encounter-mechanics.Pick.Take"}}</button></div>
+        <div class="em-gallery">
+          {{#each foes}}<figure data-uuid="{{uuid}}" data-key="{{key}}" data-name="{{name}}" data-tooltip="{{name}} ×{{qty}}"><img class="em-subject {{#if big}}big{{/if}}" src="{{img}}" data-alt="{{alt}}" alt="" data-action="openActor" decoding="async"><a class="em-icon em-ban" data-action="ban" data-tooltip="{{localize 'encounter-mechanics.Pick.Ban'}}"><i class="fa-solid fa-ban"></i></a></figure>{{/each}}
+        </div>
+        {{#if hasAllies}}
+        <div class="em-vs"><span>VS</span></div>
+        <b>{{allyTitle}}</b>
+        <div class="em-gallery">
+          {{#each allies}}<figure data-uuid="{{uuid}}" data-key="{{key}}" data-name="{{name}}" data-tooltip="{{name}} ×{{qty}}"><img class="em-subject {{#if big}}big{{/if}}" src="{{img}}" data-alt="{{alt}}" alt="" data-action="openActor" decoding="async"><a class="em-icon em-ban" data-action="ban" data-tooltip="{{localize 'encounter-mechanics.Pick.Ban'}}"><i class="fa-solid fa-ban"></i></a></figure>{{/each}}
+        </div>
+        {{/if}}
+        <div class="em-small">{{info}}{{#if outside}} · <span class="em-warn-text">{{localize "encounter-mechanics.Pick.Outside"}}</span>{{/if}}</div>
+        {{#if solo}}<div class="em-small em-bad"><i class="fa-solid fa-triangle-exclamation"></i> {{localize "encounter-mechanics.Shot.Short"}}: {{solo}}</div>{{/if}}
+        {{#if focus}}<div class="em-small em-warn-text"><i class="fa-solid fa-users"></i> {{localize "encounter-mechanics.Shot.ShortFocus"}}: {{focus}}</div>{{/if}}
+        {{#if safe}}<div class="em-small em-good">{{localize "encounter-mechanics.Shot.None"}}</div>{{/if}}
+        {{#if unsure}}<div class="em-small em-warn-text"><i class="fa-solid fa-circle-question"></i> {{localize "encounter-mechanics.Pick.Unsure"}}</div>{{/if}}
+      </article>
+      {{/each}}
     </div>
   </div>
+  {{/if}}
 
-  <div class="em-actions">
-    <button type="button" data-action="bind-boss">
-      <i class="fas fa-link"></i> {{localize "encounter-mechanics.Actions.BindBoss"}}
-    </button>
-    <button type="button" data-action="dash">
-      <i class="fas fa-person-running"></i> {{localize "encounter-mechanics.Actions.Dash"}}
-    </button>
-    <button type="button" data-action="shed-one">
-      <i class="fas fa-minus"></i> {{localize "encounter-mechanics.Actions.ShedOne"}}
-    </button>
-    <button type="button" data-action="spawn-one">
-      <i class="fas fa-plus"></i> {{localize "encounter-mechanics.Actions.SpawnOne"}}
-    </button>
-    <button type="button" data-action="advance">
-      <i class="fas fa-arrows-turn-to-dots"></i> {{localize "encounter-mechanics.Actions.AdvanceBodies"}}
-    </button>
-    <button type="button" data-action="return-adjacent">
-      <i class="fas fa-compress"></i> {{localize "encounter-mechanics.Actions.ReturnAdjacent"}}
-    </button>
-    <button type="button" data-action="recalc">
-      <i class="fas fa-calculator"></i> {{localize "encounter-mechanics.Actions.Recalculate"}}
-    </button>
-    <button type="button" data-action="reset">
-      <i class="fas fa-rotate-left"></i> {{localize "encounter-mechanics.Actions.Reset"}}
-    </button>
-  </div>
-
-  <div class="em-card em-settings">
-    <h3>{{localize "encounter-mechanics.App.CurrentSettings"}}</h3>
-    <div class="em-grid">
-      <span>{{localize "encounter-mechanics.Settings.BodyActorName.Short"}}</span>
-      <strong>{{settings.bodyActorName}}</strong>
-      <span>{{localize "encounter-mechanics.Settings.HpPerBody.Short"}}</span>
-      <strong>{{settings.hpPerBody}}</strong>
-      <span>{{localize "encounter-mechanics.Settings.InitialBodies.Short"}}</span>
-      <strong>{{settings.initialBodies}}</strong>
-      <span>{{localize "encounter-mechanics.Settings.ShedFormula.Short"}}</span>
-      <strong>{{settings.shedFormula}}</strong>
-      <span>{{localize "encounter-mechanics.Settings.AutoShedOnFastMove.Short"}}</span>
-      <strong>{{settings.autoShedOnFastMove}}</strong>
-      <span>{{localize "encounter-mechanics.Settings.FastMoveDistance.Short"}}</span>
-      <strong>{{settings.fastMoveDistance}}</strong>
-      <span>{{localize "encounter-mechanics.Settings.BodySpeed.Short"}}</span>
-      <strong>{{settings.bodySpeed}}</strong>
-      <span>{{localize "encounter-mechanics.Settings.ReturnDistance.Short"}}</span>
-      <strong>{{settings.returnDistance}}</strong>
+  {{#if is.libs}}
+  <div class="em-split">
+    <div class="em-col em-libs">
+      <header class="em-head"><h3>{{localize "encounter-mechanics.Lib.Title"}}</h3><button type="button" class="em-btn" data-action="reloadLib"><i class="fa-solid fa-rotate"></i> {{localize "encounter-mechanics.Lib.Reload"}}</button></header>
+      <div class="em-small em-muted">{{localize "encounter-mechanics.Lib.Hint"}}</div>
+      <table>
+        <tbody>
+          {{#each libs}}
+          <tr class="{{#unless on}}off{{/unless}}" data-lib="{{id}}">
+            <td><input id="em-lib-{{@index}}" type="checkbox" data-action="toggleLib" data-id="{{id}}" {{#if on}}checked{{/if}}></td>
+            <td><label for="em-lib-{{@index}}">{{label}}</label><div class="em-small em-muted">{{package}}</div></td>
+            <td class="n">{{n}}</td>
+            <td class="em-small em-muted">{{note}}</td>
+            <td class="em-move"><a class="em-icon {{#if first}}dim{{/if}}" data-action="moveLib" data-id="{{id}}" data-by="-1"><i class="fa-solid fa-chevron-up"></i></a><a class="em-icon {{#if last}}dim{{/if}}" data-action="moveLib" data-id="{{id}}" data-by="1"><i class="fa-solid fa-chevron-down"></i></a></td>
+          </tr>
+          {{/each}}
+        </tbody>
+      </table>
     </div>
-    <button type="button" data-action="open-settings">
-      <i class="fas fa-cog"></i> {{localize "encounter-mechanics.Actions.OpenSettings"}}
-    </button>
-    {{#if settings.canCreateDefaultActor}}
-      <button type="button" data-action="create-boss-actor">
-        <i class="fas fa-crown"></i> {{localize "encounter-mechanics.Actions.CreateBossActor"}}
-      </button>
-      <button type="button" data-action="create-body-actor">
-        <i class="fas fa-user-plus"></i> {{localize "encounter-mechanics.Actions.CreateBodyActor"}}
-      </button>
-    {{/if}}
+    <div class="em-col em-filters">
+      <header class="em-head"><h3>{{localize "encounter-mechanics.Filter.Title"}}</h3><button type="button" class="em-btn" data-action="resetFilters">{{localize "encounter-mechanics.Filter.Reset"}}</button></header>
+      <div class="em-small em-muted">{{total}} {{localize "encounter-mechanics.Filter.Hint"}}</div>
+      <div class="em-two em-tight">
+        <label class="em-field"><span class="em-small em-muted">{{localize "encounter-mechanics.Filter.crMin"}}</span><input id="em-fcrmin" type="text" data-field="f.crMin" value="{{f.crMin}}" placeholder="0"></label>
+        <label class="em-field"><span class="em-small em-muted">{{localize "encounter-mechanics.Filter.crMax"}}</span><input id="em-fcrmax" type="text" data-field="f.crMax" value="{{f.crMax}}" placeholder="30"></label>
+      </div>
+      {{#each groups}}
+      <div class="em-chips" data-group="{{key}}">
+        <span class="em-small em-muted">{{title}}</span>
+        <div>{{#each list}}<a class="em-chip {{#if on}}on{{/if}}" data-action="chip" data-key="{{../key}}" data-id="{{id}}">{{label}}</a>{{/each}}</div>
+        {{#if (eq key "habitats")}}<label class="em-check em-small"><input id="em-anyhab" type="checkbox" data-field="f.anyHabitat" {{#if @root.f.anyHabitat}}checked{{/if}}> {{localize "encounter-mechanics.Filter.anyHabitat"}}</label>{{/if}}
+      </div>
+      {{/each}}
+      <label class="em-check em-small"><input id="em-good" type="checkbox" data-field="f.skipGood" {{#if f.skipGood}}checked{{/if}}> {{localize "encounter-mechanics.Filter.skipGood"}}</label>
+      <span class="em-small em-muted">{{localize "encounter-mechanics.Filter.prefer"}}</span>
+      <div class="em-seg">{{#each prefer}}<button type="button" data-action="set" data-key="prefer" data-value="{{id}}" class="{{#if on}}on{{/if}}">{{label}}</button>{{/each}}</div>
+      <h3>{{localize "encounter-mechanics.Filter.blacklist"}}</h3>
+      {{#if hasBlack}}<div>{{#each blacklist}}<a class="em-chip" data-action="unban" data-key="{{key}}">{{name}} <i class="fa-solid fa-xmark"></i></a>{{/each}}</div>{{else}}<div class="em-small em-muted">{{localize "encounter-mechanics.Filter.blackHint"}}</div>{{/if}}
+    </div>
   </div>
+  {{/if}}
+
+  {{#if is.tuning}}
+  <div class="em-page em-tuning">
+    <header class="em-head"><h3>{{localize "encounter-mechanics.Tuning.Title"}}</h3><button type="button" class="em-btn" data-action="resetTuning">{{localize "encounter-mechanics.Tuning.Reset"}}</button></header>
+    <p class="em-muted">{{localize "encounter-mechanics.Tuning.Hint"}}</p>
+    <div class="em-tune-grid">
+      <div>
+        <h4>{{localize "encounter-mechanics.Tuning.Classes"}}</h4>
+        <table>
+          <thead><tr><th></th>{{#each weightHeads}}<th>{{this}}</th>{{/each}}<th>Σ</th></tr></thead>
+          <tbody>{{#each classes}}<tr><td>{{#if own}}<b>{{label}}</b>{{else}}{{label}}{{/if}} <span class="em-muted em-small">{{this.die}}</span></td>{{#each cells}}<td><input id="em-{{name}}" type="number" min="0" max="100" value="{{v}}" data-field="t.{{name}}"></td>{{/each}}<td class="em-muted n">{{this.total}}</td></tr>{{/each}}</tbody>
+        </table>
+      </div>
+      <div>
+        <h4>{{localize "encounter-mechanics.Tuning.Progressions"}}</h4>
+        <table>
+          <thead><tr><th></th>{{#each weightHeads}}<th>{{this}}</th>{{/each}}<th>Σ</th></tr></thead>
+          <tbody>{{#each progressions}}<tr><td>{{#if own}}<b>{{label}}</b>{{else}}{{label}}{{/if}}</td>{{#each cells}}<td><input id="em-{{name}}" type="number" min="0" max="100" value="{{v}}" data-field="t.{{name}}"></td>{{/each}}<td class="em-muted n">{{this.total}}</td></tr>{{/each}}</tbody>
+        </table>
+        <h4>{{localize "encounter-mechanics.Tuning.Slots"}}</h4>
+        <div class="em-inline">{{#each slots}}<label><span class="em-small em-muted">{{level}}</span><input id="em-{{name}}" type="number" min="0" step="0.5" value="{{v}}" data-field="t.{{name}}"></label>{{/each}}</div>
+        <h4>{{localize "encounter-mechanics.Tuning.Other"}}</h4>
+        <label class="em-line"><span>{{localize "encounter-mechanics.Tuning.Minor"}}</span><input id="em-minor" type="number" min="0" max="100" value="{{minor}}" data-field="t.minorResource"></label>
+        <label class="em-line"><span>{{localize "encounter-mechanics.Tuning.Ally"}}</span><input id="em-ally" type="number" min="0" max="100" value="{{ally}}" data-field="t.allyRelief"></label>
+        <label class="em-line"><span>{{localize "encounter-mechanics.Tuning.Exhaustion"}}</span><input id="em-exh" type="number" min="0" max="100" value="{{exhaustion}}" data-field="t.exhaustionStep"></label>
+        <h4>{{localize "encounter-mechanics.Tuning.Conditions"}}</h4>
+        <div class="em-cond">{{#each conditions}}<label class="em-line"><span>{{label}}</span><input id="em-{{name}}" type="number" min="0" max="100" value="{{v}}" data-field="t.{{name}}"></label>{{/each}}</div>
+      </div>
+    </div>
+  </div>
+  {{/if}}
+
+  {{#if is.boss}}
+  <div class="em-page em-boss">
+    <div class="em-card"><h3>{{localize "encounter-mechanics.BodyCluster.Title"}}</h3><p class="em-muted">{{localize "encounter-mechanics.BodyCluster.Description"}}</p></div>
+    <div class="em-card"><h3>{{localize "encounter-mechanics.App.SelectedToken"}}</h3>
+      <div class="em-pairs">
+        <span>{{localize "encounter-mechanics.App.Token"}}</span><strong>{{boss.name}}</strong>
+        <span>{{localize "encounter-mechanics.App.Hp"}}</span><strong>{{boss.hp}} / {{boss.max}}</strong>
+        <span>{{localize "encounter-mechanics.App.BaseHp"}}</span><strong>{{boss.base}}</strong>
+        <span>{{localize "encounter-mechanics.App.Attached"}}</span><strong>{{boss.attached}}</strong>
+        <span>{{localize "encounter-mechanics.App.Detached"}}</span><strong>{{boss.detached}}</strong>
+      </div></div>
+    <div class="em-actions">{{#each boss.actions}}<button type="button" class="em-btn" data-action="boss" data-id="{{id}}"><i class="fas {{icon}}"></i> {{label}}</button>{{/each}}</div>
+    <div class="em-card"><h3>{{localize "encounter-mechanics.App.CurrentSettings"}}</h3>
+      <div class="em-pairs">{{#each boss.settings}}<span>{{label}}</span><strong>{{value}}</strong>{{/each}}</div></div>
+    <div class="em-actions">{{#each boss.creators}}<button type="button" class="em-btn" data-action="boss" data-id="{{id}}"><i class="fas {{icon}}"></i> {{label}}</button>{{/each}}</div>
+  </div>
+  {{/if}}
 </section>
