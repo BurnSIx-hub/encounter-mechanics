@@ -1,6 +1,6 @@
 /**
  * Окно «🔥 Encounter Mechanics» (ApplicationV2).
- * Вкладки: «Бой» (отряд, столкновение, подбор), «Библиотеки и фильтры», «Веса готовности», «Скопление тел».
+ * Вкладки: «Бой» (отряд слева, враги справа, вердикт сверху, подбор полкой внизу), «Библиотеки и фильтры», «Веса готовности», «Скопление тел».
  */
 
 import {
@@ -8,7 +8,7 @@ import {
   shedBodies, spawnBodies, advanceAllBodies, returnAdjacentBodies, rollShedCount, createDefaultBodyActor, createDefaultBossActor,
   resetBoss, setRefresh
 } from "./body-cluster.mjs";
-import { BUDGET_2024, partyThresholds, rate, targetWindow, TARGETS } from "./core/difficulty.mjs";
+import { BUDGET_2024, LABELS, partyThresholds, rate, targetWindow, TARGETS } from "./core/difficulty.mjs";
 import { readiness, partyReadiness, classWeights } from "./core/readiness.mjs";
 import { CLASS_WEIGHTS, CLASS_DIE, PROGRESSION_WEIGHTS, CONDITION_FACTORS, DEFAULT_TUNING } from "./core/defaults.mjs";
 import { oneShotCheck, allyShare, FIGHT_ROUNDS } from "./core/damage.mjs";
@@ -27,6 +27,8 @@ const num = (v, digits = 0) => Number(v).toLocaleString(game.i18n.lang, { maximu
 const pct = (v) => Math.round(v * 100);
 const crText = (cr) => ({ 0.125: "1/8", 0.25: "1/4", 0.5: "1/2" }[cr] ?? String(cr ?? "—"));
 const WEIGHT_KEYS = ["hp", "hd", "slots", "res"];
+const toneOf = (v) => (v >= 75 ? "good" : v >= 40 ? "mid" : v > 0 ? "low" : "zero");
+const share = (v, of) => Math.max(0, Math.min(100, v / of * 100));
 
 export class EncounterMechanicsApp extends HandlebarsApplicationMixin(ApplicationV2) {
   static #instance = null;
@@ -35,7 +37,7 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
     id: "encounter-mechanics-app",
     classes: ["em-window"],
     window: { title: "encounter-mechanics.App.Title", icon: "fa-solid fa-dice-d20", resizable: true },
-    position: { width: 1380, height: 880 },
+    position: { width: 1480, height: 1040 },
     actions: {
       openTab: EncounterMechanicsApp.#onTab,
       useGroup: EncounterMechanicsApp.#onUseGroup,
@@ -67,7 +69,7 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
   static PARTS = {
     main: {
       template: `modules/${MODULE_ID}/templates/app.hbs`,
-      scrollable: [".em-party", ".em-fight", ".em-pick", ".em-libs", ".em-filters", ".em-page"]
+      scrollable: [".em-party", ".em-fight", ".em-cards", ".em-libs", ".em-filters", ".em-page"]
     }
   };
 
@@ -77,6 +79,7 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
   #taken = -1;
   #outcome = null;
   #busy = false;
+  #popOpen = false;
   #saveDraft = foundry.utils.debounce(() => Store.save("draft", this.#draft), 400);
 
   static open(tab) {
@@ -196,7 +199,8 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
 
   async #shots(foes, party) {
     const list = await Promise.all(foes.map(async (f) => ({ name: f.name, qty: f.qty, enemy: await Bestiary.enemy(f.uuid) })));
-    return { list, rows: oneShotCheck(list, party.map((p) => pcTarget(p, this.draft.basis === "full"))).sort((a, b) => a.hp - b.hp) };
+    // Строки идут в порядке отряда
+    return { list, rows: oneShotCheck(list, party.map((p) => pcTarget(p, this.draft.basis === "full"))) };
   }
 
   /* --------------------------------- Контекст --------------------------------- */
@@ -237,19 +241,31 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
     const size = this.#choice("sizes", CONFIG.DND5E.actorSizes ?? {});
     const f = Store.load("filters");
     const groups = game.actors.filter((a) => a.type === "group");
-    const gauge = (key, title, r, th) => ({
-      key, title, label: r.label ? loc(`Diff.${r.label}`) : loc("Diff.none"), cls: r.label ?? "none",
-      value: r.value, xp: r.xp, mult: r.mult, showMult: d.rules === "2014" && r.count > 0, ...this.#scale(r.value, th)
+    const gauge = (key, r, th) => ({
+      key, label: r.label ? loc(`Diff.${r.label}`) : loc("Diff.none"), cls: r.label ?? "none",
+      value: r.value, valueText: num(r.value), ...this.#scale(r.value, th, r.label)
     });
+    // Крупно — оценка для выбранного «сейчас / в полной силе», вторая — строкой под ней
+    const basisFull = d.basis === "full";
+    const gFull = gauge("full", rFull, full), gNow = gauge("now", rNow, now);
+    const avgPct = pct(avg);
+    const dmgScale = Math.max(1, ...shots.rows.map((x) => Math.max(x.hp, x.full))) * 1.04;
+    const filterN = [habitat, type, size].filter((c) => !c.any).length;
 
     return {
       rules: { is2014: d.rules === "2014", is2024: d.rules !== "2014" },
       groups: groups.map((g) => ({ uuid: g.uuid, name: g.name, count: g.system.members?.length ?? 0 })),
-      party: party.map((p) => this.#pcContext(p)),
+      party: party.map((p, i) => this.#pcContext(p, foes.length ? shots.rows[i] : null, dmgScale)),
       hasParty: party.length > 0,
-      gauges: [gauge("full", loc("Battle.Full"), rFull, full), gauge("now", fmt("Battle.Now", { pct: pct(avg) }), rNow, now)],
-      multText: d.rules === "2014" && rFull.count ? fmt("Battle.Mult", { xp: num(rFull.xp), mult: num(rFull.mult, 1), value: num(Math.round(rFull.xp * rFull.mult)) }) : "",
+      avg: { pct: avgPct, tone: toneOf(avgPct) },
+      main: basisFull ? gFull : gNow, alt: basisFull ? gNow : gFull,
+      altText: basisFull ? fmt("Battle.AltNow", { pct: avgPct }) : loc("Battle.AltFull"),
+      xpNote: [
+        d.rules === "2014" && rFull.count ? fmt("Battle.Mult", { xp: num(rFull.xp), mult: num(rFull.mult, 1), value: num(Math.round(rFull.xp * rFull.mult)) }) : "",
+        relief && foes.length ? fmt("Battle.XPRelief", { xp: num(plain.value), n: num(relief) }) : ""
+      ].filter(Boolean).join(" · "),
       foes: foes.map(row), allies: allies.map(row), hasAllies: allies.length > 0,
+      foeMode: foes.length <= 1 ? "big" : foes.length <= 3 ? "mid" : "row",
       reliefText: !allies.length || !foes.length ? "" : share ? fmt("Battle.ReliefShare", {
         n: num(relief), dmg: num(Math.round(share.damage)), hp: num(share.hp), dealt: pct(share.dealt), taken: pct(share.taken), rounds: FIGHT_ROUNDS
       }) : fmt("Battle.Relief", { n: num(relief) }),
@@ -260,12 +276,6 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
           kills.some((k) => k.solo) ? fmt("Shot.Danger", { names: kills.filter((k) => k.solo).map((k) => k.name).join(", ") }) : "",
           kills.some((k) => !k.solo) ? fmt("Shot.Focus", { names: kills.filter((k) => !k.solo).map((k) => k.name).join(", ") }) : ""
         ].filter(Boolean).join(" ") || loc("Shot.Safe"),
-        rows: shots.rows.map((r) => ({
-          name: r.name, hp: num(r.hp), expected: num(Math.round(r.expected)), full: num(Math.round(r.full)), kill: r.kill, maybe: r.maybe,
-          note: r.down ? loc("Shot.Down") : r.solo ? fmt("Shot.Solo", { name: r.solo.name, dmg: num(Math.round(r.solo.expected)) })
-            : r.kill ? loc("Shot.Together") : r.maybe ? loc("Shot.Maybe") : ""
-        })),
-        hpHead: loc(d.basis === "full" ? "Shot.HPFull" : "Shot.HPNow"),
         coverage: fmt("Shot.Coverage", { ok: shots.list.length - unread.length, all: shots.list.length }),
         unread: unread.map((u) => ({
           name: u.name, why: u.enemy ? u.enemy.notes.filter((n) => n !== "spellList" && n !== "anyAttack").map((n) => loc(`Note.${n}`)).join("; ") : loc("Note.missing")
@@ -277,12 +287,13 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
         targets: TARGETS[d.rules].map((t) => ({ id: t, label: loc(`Diff.${t}`), on: d.target[d.rules] === t })),
         basis: ["now", "full"].map((b) => ({ id: b, label: loc(`Pick.${b}`), on: d.basis === b })),
         comps: COMPOSITIONS.map((c) => ({ id: c, label: loc(`Pick.${c}`), on: d.composition === c })),
-        crMin: f.crMin ?? "", crMax: f.crMax ?? "", habitat, type, size, safeFirst: d.safeFirst, vs: d.vs,
+        crMin: f.crMin ?? "", crMax: f.crMax ?? "", habitat, type, size, filterN, popOpen: this.#popOpen, safeFirst: d.safeFirst, vs: d.vs,
         allyFrom: ["all", "world", "libs"].map((id) => ({ id, label: loc(`Pick.allies_${id}`), on: d.allyFrom === id })),
         busy: this.#busy, can: party.length > 0 && !this.#busy,
         count: Bestiary.loaded ? fmt("Pick.Count", { n: num((await this.#pool()).length) }) : loc("Pick.NotLoaded"),
         variants: this.#variants?.map((v, i) => ({
           i, on: i === this.#taken, ...variantSides(v),
+          forParty: fmt("Pick.ForParty", { list: variantSides(v).allyTitle }),
           info: fmt("Pick.Info", { xp: num(v.rating.value), label: loc(`Diff.${v.rating.label}`) }), outside: !v.inside,
           solo: v.solo.join(", "), focus: v.focus.join(", "), unsure: v.unsure, safe: !v.kills.length && !v.unsure
         })) ?? null,
@@ -300,49 +311,63 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
     return { key, options, any: !cur.length, many: cur.length > 1 ? fmt("Pick.Many", { n: cur.length }) : null };
   }
 
-  #scale(value, th) {
+  /** Шкала: ступени с названиями, числа на границах, метка опыта */
+  #scale(value, th, label) {
     const top = th.at(-1) || 1;
-    const max = Math.max(top * 1.15, Math.min(value, top * 2) * 1.04);
-    const names = this.draft.rules === "2014" ? TARGETS[2014] : TARGETS[2024];
+    const max = Math.max(top * 1.3, Math.min(value, top * 2) * 1.04);
+    const names = LABELS[this.draft.rules === "2014" ? 2014 : 2024];
     let prev = 0;
-    const bands = [];
-    th.forEach((t, i) => {
-      bands.push({ cls: `b${i}`, width: (t - prev) / max * 100 });
+    const zones = [...th, max].map((t, i) => {
+      const zone = {
+        cls: names[i], cur: names[i] === label, flex: Math.max(0, Math.round(t - prev)),
+        name: names[i] === "extreme" ? loc("Diff.beyond") : loc(`Diff.${names[i]}`).toLowerCase()
+      };
       prev = t;
+      return zone;
     });
-    bands.push({ cls: "bx", width: Math.max(0, 100 - prev / max * 100) });
-    return {
-      bands, pos: Math.max(0, Math.min(100, value / max * 100)),
-      ticks: th.map((t, i) => ({ text: fmt(this.draft.rules === "2014" ? "Battle.From" : "Battle.UpTo", { label: loc(`Diff.${names[i]}`).toLowerCase(), xp: num(t) }) }))
-    };
+    return { zones, pos: share(value, max), marks: th.map((t) => ({ pos: share(t, max), text: num(t) })) };
   }
 
-  #pcContext(p) {
-    const parts = p.ready.parts.map((x) => {
+  /** Карточка героя: готовность отрезками и угроза первого раунда */
+  #pcContext(p, row, scale) {
+    const esc = foundry.utils.escapeHTML;
+    const v = pct(p.ready.value);
+    const spent = [], tips = [];
+    const bar = p.ready.parts.map((x) => {
       let lost = "";
       if (x.key === "slots") lost = x.detail.list.filter((s) => s.value < s.max)
         .map((s) => s.pact ? fmt("Ready.Pact", s) : fmt("Ready.Slot", s)).join(", ");
       if (x.key === "res") lost = x.detail.list.filter((r) => r.value < r.max).map((r) => `${r.name} ${r.value}/${r.max}`).join(", ");
-      return { text: fmt("Ready.Part", { name: loc(`Ready.${x.key}`), got: Math.round(x.points), of: Math.round(x.share) }), lost };
+      if (lost) spent.push(lost);
+      tips.push(esc(fmt("Ready.Part", { name: loc(`Ready.${x.key}`), got: Math.round(x.points), of: Math.round(x.share) })) + (lost ? `: <em>${esc(lost)}</em>` : ""));
+      return { flex: Math.max(1, Math.round(x.share)), fill: v ? Math.round(x.frac * 100) : 0 };
     });
     const factors = p.ready.factors.map((x) => x.key === "exhaustion" ? fmt("Ready.Exhaustion", { n: x.level, f: pct(x.factor) })
       : x.key === "down" ? loc("Ready.Down")
         : fmt("Ready.Condition", { name: CONFIG.statusEffects.find?.((s) => s.id === x.id)?.name ? game.i18n.localize(CONFIG.statusEffects.find((s) => s.id === x.id).name) : (CONFIG.DND5E.conditionTypes?.[x.id]?.name ?? x.id), f: pct(x.factor) }));
-    const v = pct(p.ready.value);
+    let threat = null;
+    if (row) {
+      const state = row.down ? "down" : row.kill ? (row.solo ? "shot" : "focus") : row.maybe ? "risk" : "safe";
+      threat = {
+        state, icon: state === "safe" ? "fa-shield" : state === "focus" ? "fa-users" : "fa-triangle-exclamation",
+        text: state === "shot" ? fmt("Threat.Solo", { name: row.solo.name }) : loc(`Threat.${state}`),
+        hpPct: share(row.hp, scale), exPct: share(row.expected, scale), mxPct: share(row.full, scale),
+        hpHtml: this.draft.basis === "full" ? fmt("Threat.HPFull", { hp: num(row.hp) }) : fmt("Threat.HP", { hp: num(row.hp), max: num(p.hp.max) }),
+        dmgHtml: fmt("Threat.Dmg", { exp: num(Math.round(row.expected)), full: num(Math.round(row.full)) })
+      };
+    }
     return {
-      uuid: p.uuid, name: p.name, img: p.img, alt: p.alt, pct: v, cls: v >= 75 ? "good" : v >= 45 ? "mid" : "bad",
-      line: [
-        p.classes.map((c) => `${c.name} ${c.levels}`).join(" / ") || fmt("Ready.Level", { n: p.level }),
-        fmt("Ready.HP", { v: p.hp.value, m: p.hp.max, t: p.hp.temp ? ` +${p.hp.temp}` : "" }), fmt("Ready.AC", { n: p.ac })
-      ].join(" · "),
-      parts, factors
+      uuid: p.uuid, name: p.name, img: p.img, alt: p.alt, pct: v, tone: toneOf(v), down: p.ready.factors.some((x) => x.key === "down"),
+      sub: [p.classes.map((c) => `${c.name} ${c.levels}`).join(" / ") || fmt("Ready.Level", { n: p.level }), fmt("Ready.AC", { n: p.ac })].join(" · "),
+      hpText: fmt("Ready.HP", { v: p.hp.value, m: p.hp.max, t: p.hp.temp ? ` +${p.hp.temp}` : "" }),
+      bar, barTip: tips.join("<br>"), factors, spent: spent.join(", "), hasWhy: factors.length > 0 || spent.length > 0, threat
     };
   }
 
   #foeContext(x, i, enemy) {
     const notes = (enemy?.notes ?? ["missing"]).filter((n) => n !== "spellList").map((n) => loc(`Note.${n}`));
     return {
-      ...x, i, cr: crText(x.cr), xpText: num(x.xp),
+      ...x, i, ally: x.side === "ally", cr: crText(x.cr), xpText: num(x.xp),
       info: fmt("Battle.FoeInfo", { cr: crText(x.cr), xp: num(x.xp) }),
       attacks: enemy?.multi?.text ?? (enemy ? loc("Battle.OneAction") : ""), notes: notes.join("; ")
     };
@@ -459,8 +484,14 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
       else img.addEventListener("load", mark);
     }
     for (const el of root.querySelectorAll("[data-field]")) el.addEventListener("change", (ev) => this.#onField(ev));
+    const pop = root.querySelector("details.em-pop");
+    pop?.addEventListener("toggle", () => { this.#popOpen = pop.open; });
     if (this._emBound) return;
     this._emBound = true;
+    // Щелчок мимо окошка фильтров закрывает его
+    root.addEventListener("click", (ev) => {
+      if (!ev.target.closest?.(".em-pop")) root.querySelector("details.em-pop[open]")?.removeAttribute("open");
+    });
     root.addEventListener("dragover", (ev) => {
       ev.preventDefault();
       const zone = ev.target.closest?.("[data-drop]");
@@ -480,18 +511,19 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
     ev.preventDefault();
     const data = foundry.applications.ux.TextEditor.implementation.getDragEventData(ev);
     if (data?.type !== "Actor" || !data.uuid) return;
-    await this.addActor(await fromUuid(data.uuid));
+    // Существо, брошенное на сторону отряда, встаёт за отряд
+    await this.addActor(await fromUuid(data.uuid), { ally: ev.target.closest?.("[data-drop]")?.dataset.drop === "party" });
   }
 
   /** Добавить перетащенное: персонажа или группу — в отряд, существо — во враги, столкновение — в черновик */
-  async addActor(actor) {
+  async addActor(actor, { ally = false } = {}) {
     const d = this.draft;
     if (!actor) return;
     if (actor.type === "character") {
       if (!d.party.includes(actor.uuid)) d.party.push(actor.uuid);
     } else if (actor.type === "group") this.#addGroup(actor);
     else if (actor.type === "encounter") Object.assign(d, await readEncounter(actor));
-    else if (actor.type === "npc") this.#addFoe(entryFromActor(actor));
+    else if (actor.type === "npc") this.#addFoe(entryFromActor(actor), ally);
     else return ui.notifications.warn(loc("Warnings.BadDrop"));
     this.#tab = "battle";
     return this.#touch();
@@ -503,11 +535,11 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
     for (const a of members) if (!this.draft.party.includes(a.uuid)) this.draft.party.push(a.uuid);
   }
 
-  #addFoe(entry) {
+  #addFoe(entry, ally = false) {
     if (entry.cr === null) ui.notifications.warn(fmt("Warnings.NoCR", { name: entry.name }));
-    const same = this.draft.foes.find((f) => f.uuid === entry.uuid);
+    const same = this.draft.foes.find((f) => f.uuid === entry.uuid && (f.side === "ally") === ally);
     if (same) same.qty++;
-    else this.draft.foes.push({ ...entry, qty: 1, locked: false });
+    else this.draft.foes.push({ ...entry, qty: 1, locked: false, ...(ally ? { side: "ally" } : {}) });
   }
 
   async #onField(ev) {
@@ -515,7 +547,7 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
     const field = el.dataset.field;
     const value = el.type === "checkbox" ? el.checked : el.value;
     const d = this.draft;
-    if (["name", "stake", "trace"].includes(field)) {
+    if (field === "name") {
       d[field] = value;
       return this.#touch({ render: false });
     }
@@ -523,6 +555,7 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
       d[field] = value;
       return this.#touch();
     }
+    if (field.startsWith("set.")) return this.#applySet(field.slice(4), value);
     if (field === "group") {
       const group = value ? await fromUuid(value) : null;
       if (group) {
@@ -574,6 +607,7 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
   /* ---------------------------------- Действия --------------------------------- */
 
   static #onTab(ev, el) {
+    this.#popOpen = false;
     this.#tab = el.dataset.tab;
     this.render();
   }
@@ -596,14 +630,17 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
     actor?.sheet.render({ force: true });
   }
 
-  /** Переключатели: data-key / data-value пишутся в черновик */
+  /** Переключатели (data-key / data-value) и списки-пилюли (data-field="set.ключ") пишутся в черновик */
   static #onSet(ev, el) {
-    const { key, value } = el.dataset;
+    return this.#applySet(el.dataset.key, el.dataset.value);
+  }
+
+  #applySet(key, value) {
     if (key === "target") this.draft.target = { ...this.draft.target, [this.draft.rules]: value };
     else if (key === "prefer") return Store.save("filters", { ...Store.load("filters"), prefer: value }).then(() => this.render());
     else this.draft[key] = value;
     if (key === "rules") this.#variants = null;
-    this.#touch();
+    return this.#touch();
   }
 
   #foeAt(el) {
@@ -634,7 +671,7 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
   }
 
   static #onClearFoes() {
-    Object.assign(this.draft, { foes: [], name: "", stake: "", trace: "", encounter: "" });
+    Object.assign(this.draft, { foes: [], name: "", encounter: "" });
     this.#taken = -1;
     this.#touch();
   }
@@ -863,7 +900,7 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
 function variantSides(v) {
   const side = (ally) => v.foes.filter((x) => (x.side === "ally") === ally);
   const title = (list) => list.map((x) => `${x.entry.name} ×${x.qty}`).join(", ");
-  const pics = (list) => list.map((x, k) => ({ img: x.entry.img, alt: x.entry.alt, big: k === 0, name: x.entry.name, qty: x.qty, uuid: x.entry.uuid, key: x.entry.key }));
+  const pics = (list) => list.map((x) => ({ img: x.entry.img, alt: x.entry.alt, many: x.qty > 1, name: x.entry.name, qty: x.qty, uuid: x.entry.uuid, key: x.entry.key }));
   const foes = side(false), allies = side(true);
   return { title: title(foes), foes: pics(foes), allyTitle: title(allies), allies: pics(allies), hasAllies: allies.length > 0 };
 }

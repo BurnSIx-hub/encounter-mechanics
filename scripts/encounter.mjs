@@ -4,7 +4,6 @@ import { MODULE_ID } from "./body-cluster.mjs";
 import { entryFromActor } from "./snapshot.mjs";
 
 const loc = (k) => game.i18n.localize(`${MODULE_ID}.${k}`);
-const esc = (s) => foundry.utils.escapeHTML(String(s ?? ""));
 
 async function encounterFolder() {
   const found = game.folders.find((f) => f.type === "Actor" && f.getFlag(MODULE_ID, "encounters"));
@@ -12,14 +11,6 @@ async function encounterFolder() {
   return Folder.implementation.create({
     name: loc("Encounter.Folder"), type: "Actor", color: "#e8692c", flags: { [MODULE_ID]: { encounters: true } }
   });
-}
-
-/** «Что на кону» и «След в мире» видны только владельцу — секретные блоки */
-function notesHTML({ stake, trace }) {
-  const block = (title, text) => text.trim()
-    ? `<section class="secret" id="secret-${foundry.utils.randomID()}"><h4>${esc(title)}</h4><p>${esc(text).replace(/\n/g, "<br>")}</p></section>`
-    : "";
-  return block(loc("Battle.Stake"), stake ?? "") + block(loc("Battle.Trace"), trace ?? "");
 }
 
 export function autoName(foes) {
@@ -33,13 +24,12 @@ export async function saveEncounter(draft) {
     name: draft.name.trim() || autoName(draft.foes),
     system: {
       // Союзники лежат во флаге: иначе dnd5e посчитает за них опыт
-      members: draft.foes.filter((f) => f.qty > 0 && f.side !== "ally").map((f) => ({ uuid: f.uuid, quantity: { value: f.qty, formula: "" } })),
-      description: { full: notesHTML(draft), summary: "" }
+      members: draft.foes.filter((f) => f.qty > 0 && f.side !== "ally").map((f) => ({ uuid: f.uuid, quantity: { value: f.qty, formula: "" } }))
     },
     flags: {
       [MODULE_ID]: {
         // loot — место под добычу следующего этапа
-        encounter: { stake: draft.stake, trace: draft.trace, party: draft.party, rules: draft.rules, loot: null,
+        encounter: { party: draft.party, rules: draft.rules, loot: null,
           allies: draft.foes.filter((f) => f.side === "ally").map(({ uuid, qty }) => ({ uuid, qty }))
         }
       }
@@ -106,5 +96,5 @@ export async function readEncounter(actor) {
     const ally = await fromUuid(uuid);
     if (ally) foes.push({ ...entryFromActor(ally), qty, locked: false, side: "ally" });
   }
-  return { foes, name: actor.name === autoName(foes) ? "" : actor.name, stake: own.stake ?? "", trace: own.trace ?? "", encounter: actor.uuid };
+  return { foes, name: actor.name === autoName(foes) ? "" : actor.name, encounter: actor.uuid };
 }

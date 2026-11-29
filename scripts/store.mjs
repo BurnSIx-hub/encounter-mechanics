@@ -4,7 +4,7 @@ import { MODULE_ID } from "./body-cluster.mjs";
 import { mergeTuning } from "./core/defaults.mjs";
 
 export const DEFAULT_DRAFT = {
-  rules: "2024", party: [], foes: [], name: "", stake: "", trace: "", encounter: "",
+  rules: "2024", party: [], foes: [], name: "", encounter: "",
   target: { 2024: "moderate", 2014: "medium" }, basis: "now", composition: "bossMinions", safeFirst: true, vs: false, allyFrom: "all"
 };
 export const DEFAULT_FILTERS = {
