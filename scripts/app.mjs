@@ -6,7 +6,7 @@
 
 import {
   MODULE_ID, setting, selectedToken, defaultBodyActorName, getHp, getBossData, bodyTokensForBoss, ensureBoss, recalculateBossHp,
-  shedBodies, spawnBodies, advanceAllBodies, returnAdjacentBodies, rollShedCount, createDefaultBodyActor, createDefaultBossActor,
+  shedBodies, spawnBodies, advanceAllBodies, returnAdjacentBodies, rollShedCount, createDefaultBodyActor,
   resetBoss, setRefresh
 } from "./body-cluster.mjs";
 import { BUDGET_2024, LABELS, partyThresholds, rate, targetWindow, TARGETS } from "./core/difficulty.mjs";
@@ -686,7 +686,7 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
           ["recalc", "fa-calculator", "Recalculate"], ["reset", "fa-rotate-left", "Reset"]
         ].map(([id, icon, label]) => ({ id, icon, label: loc(`Actions.${label}`) })),
         creators: [
-          ["settings", "fa-cog", "OpenSettings"], ["createBoss", "fa-crown", "CreateBossActor"], ["createBody", "fa-user-plus", "CreateBodyActor"]
+          ["settings", "fa-cog", "OpenSettings"], ["createBody", "fa-user-plus", "CreateBodyActor"]
         ].map(([id, icon, label]) => ({ id, icon, label: loc(`Actions.${label}`) }))
       }
     };
@@ -1185,8 +1185,7 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
   static async #onBoss(ev, el) {
     const id = el.dataset.id;
     if (id === "settings") return game.settings.sheet.render({ force: true });
-    if (id === "createBoss") await createDefaultBossActor();
-    else if (id === "createBody") await createDefaultBodyActor();
+    if (id === "createBody") await createDefaultBodyActor();
     else {
       const token = selectedToken();
       if (!token) return ui.notifications.warn(loc("Warnings.SelectBoss"));

@@ -2,9 +2,8 @@
 
 import {
   MODULE_ID, registerBodyClusterSettings, shedBodies, advanceAllBodies, returnAdjacentBodies, ensureBoss,
-  createDefaultBodyActor, createDefaultBossActor
+  createDefaultBodyActor
 } from "./body-cluster.mjs";
-import { installRocketBarrage } from "./rocket-barrage.mjs";
 import { registerStore } from "./store.mjs";
 import { EncounterMechanicsApp } from "./app.mjs";
 
@@ -29,11 +28,9 @@ Hooks.once("ready", () => {
   if (!game.user.isGM) return;
   game.encounterMechanics = {
     open: openApp, shedBodies, advanceAllBodies, returnAdjacentBodies, ensureBoss,
-    createDefaultBodyActor, createDefaultBossActor, installRocketBarrage
+    createDefaultBodyActor
   };
   game.modules.get(MODULE_ID).api = game.encounterMechanics;
-  installRocketBarrage();
-  setTimeout(() => installRocketBarrage(), 3000);
 });
 
 /* --------------------- Кнопка, если BurnHub выключен --------------------- */
