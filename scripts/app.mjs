@@ -1,6 +1,7 @@
 /**
  * Окно «🔥 Encounter Mechanics» (ApplicationV2).
- * Вкладки: «Бой» (отряд слева, враги справа, вердикт сверху, подбор полкой внизу), «Библиотеки и фильтры», «Веса готовности», «Скопление тел».
+ * Вкладки: «Бой» (отряд слева, враги справа, вердикт сверху, подбор полкой внизу), «Содействие», «Библиотеки и фильтры», «Веса готовности», «Скопление тел».
+ * VS: справа два лагеря лицом к лицу — «Одни» (side "foe") и «Другие» (side "ally"); отряд встаёт за любой или ни за кого (draft.stand).
  */
 
 import {
@@ -11,11 +12,13 @@ import {
 import { BUDGET_2024, LABELS, partyThresholds, rate, targetWindow, TARGETS } from "./core/difficulty.mjs";
 import { readiness, partyReadiness, classWeights } from "./core/readiness.mjs";
 import { CLASS_WEIGHTS, CLASS_DIE, PROGRESSION_WEIGHTS, CONDITION_FACTORS, DEFAULT_TUNING } from "./core/defaults.mjs";
-import { oneShotCheck, allyShare, FIGHT_ROUNDS } from "./core/damage.mjs";
+import { oneShotCheck, allyShare, feudShare, FIGHT_ROUNDS } from "./core/damage.mjs";
+import { planSupport } from "./core/support.mjs";
+import { campOf, standOf, isHostile, uniqueKeys } from "./core/sides.mjs";
 import { filterEntries } from "./core/library.mjs";
 import { buildVariants, buildVsVariants, replacementFor, COMPOSITIONS } from "./core/builder.mjs";
 import { splitName } from "./core/names.mjs";
-import { snapshotPC, pcTarget, entryFromActor, NO_IMAGE } from "./snapshot.mjs";
+import { snapshotPC, snapshotFighter, pcTarget, entryFromActor, NO_IMAGE } from "./snapshot.mjs";
 import { Bestiary } from "./bestiary.mjs";
 import { saveEncounter, placeEncounter, readEncounter, autoName } from "./encounter.mjs";
 import * as Store from "./store.mjs";
@@ -29,6 +32,23 @@ const crText = (cr) => ({ 0.125: "1/8", 0.25: "1/4", 0.5: "1/2" }[cr] ?? String(
 const WEIGHT_KEYS = ["hp", "hd", "slots", "res"];
 const toneOf = (v) => (v >= 75 ? "good" : v >= 40 ? "mid" : v > 0 ? "low" : "zero");
 const share = (v, of) => Math.max(0, Math.min(100, v / of * 100));
+/** «+12 %» / «−8 %»; меньше полпроцента — пусто */
+const delta = (ratio) => (Math.abs(ratio - 1) < 0.005 ? "" : `${ratio > 1 ? "+" : "−"}${Math.abs(Math.round((ratio - 1) * 100))} %`);
+
+/** Метка свежести листа: поменялся он, его вещь или эффект — снимок читаем заново */
+function stampOf(actor) {
+  let t = actor._stats?.modifiedTime ?? 0;
+  for (const i of actor.items) t = Math.max(t, i._stats?.modifiedTime ?? 0);
+  for (const e of actor.effects) t = Math.max(t, e._stats?.modifiedTime ?? 0);
+  return `${t}|${actor.items.size}|${actor.effects.size}|${actor.statuses?.size ?? 0}`;
+}
+
+/** То же для существа мира по uuid; у существ из библиотек лист не меняется */
+function worldStamp(uuid) {
+  if (uuid.startsWith("Compendium.")) return 0;
+  const actor = fromUuidSync(uuid);
+  return actor?.items ? stampOf(actor) : 0;
+}
 
 export class EncounterMechanicsApp extends HandlebarsApplicationMixin(ApplicationV2) {
   static #instance = null;
@@ -46,9 +66,11 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
       set: EncounterMechanicsApp.#onSet,
       foeQty: EncounterMechanicsApp.#onFoeQty,
       foeLock: EncounterMechanicsApp.#onFoeLock,
+      foeSolo: EncounterMechanicsApp.#onFoeSolo,
       foeReplace: EncounterMechanicsApp.#onFoeReplace,
       foeRemove: EncounterMechanicsApp.#onFoeRemove,
       swapSide: EncounterMechanicsApp.#onSwapSide,
+      stand: EncounterMechanicsApp.#onStand,
       ban: EncounterMechanicsApp.#onBan,
       unban: EncounterMechanicsApp.#onUnban,
       clearFoes: EncounterMechanicsApp.#onClearFoes,
@@ -80,6 +102,8 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
   #outcome = null;
   #busy = false;
   #popOpen = false;
+  #fighters = new Map();
+  #planMemo = null;
   #saveDraft = foundry.utils.debounce(() => Store.save("draft", this.#draft), 400);
 
   static open(tab) {
@@ -126,10 +150,79 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
   async #party() {
     const tuning = Store.tuning();
     const docs = await Promise.all(this.draft.party.map((u) => fromUuid(u).catch(() => null)));
-    return docs.filter((a) => a?.type === "character").map((actor) => {
+    const now = this.draft.basis !== "full";
+    return Promise.all(docs.filter((a) => a?.type === "character").map(async (actor) => {
       const pc = snapshotPC(actor);
-      return { ...pc, ready: readiness(pc, tuning) };
+      return { ...pc, ready: readiness(pc, tuning), fighter: await this.#fighter(actor, now) };
+    }));
+  }
+
+  /** Персонаж как боец: его удары и умения содействия. Лист не менялся — читаем из памяти */
+  async #fighter(actor, now) {
+    const stamp = `${now}|${stampOf(actor)}`;
+    const hit = this.#fighters.get(actor.uuid);
+    if (hit?.stamp === stamp) return hit.snap;
+    let snap = null;
+    try {
+      snap = await snapshotFighter(actor, { now });
+    } catch (err) {
+      console.warn(`${MODULE_ID} | лист не разобран: ${actor.name}`, err);
+    }
+    this.#fighters.set(actor.uuid, { stamp, snap });
+    return snap;
+  }
+
+  /**
+   * Стороны боя для расчёта содействия: A — отряд и те, кто за него, B — враги.
+   * foes, allies: [{uuid, key, camp, name, qty, enemy}] — снимки уже прочитаны.
+   * Отряд ни за кого — оба лагеря в B, но каждый помогает только своим.
+   */
+  #units(party, foes, allies = []) {
+    const full = this.draft.basis === "full";
+    const tune = (snap, now) => ({
+      support: (snap?.support ?? []).map((o) => (o.pool ? { ...o, pool: { key: o.pool.key, n: now ? o.pool.now ?? o.pool.n : o.pool.n } } : o)),
+      traits: (snap?.traits ?? []).map((t) => (t.uses ? { ...t, uses: { key: t.uses.key, n: now ? t.uses.now : t.uses.n } } : t)),
+      slots: (now ? snap?.slotsNow : snap?.slots) ?? {}, abil: snap?.abil ?? {}, prof: snap?.prof ?? 2, type: snap?.type ?? "", has: snap?.has ?? []
     });
+    const A = party.map((p) => {
+      const body = pcTarget(p, full);
+      return { key: p.uuid, name: p.name, qty: 1, pc: true, hp: body.hp, enemy: p.fighter, body, ...tune(p.fighter, !full) };
+    });
+    const feud = this.#stand() === "none";
+    const npc = (x, hp) => ({
+      key: x.key ?? x.uuid, name: x.name, qty: x.qty, solo: !!x.solo, ...(feud ? { camp: x.camp ?? "foe" } : {}), hp, enemy: x.enemy, body: x.enemy.body, ...tune(x.enemy, false)
+    });
+    for (const a of allies) if (a.enemy?.body) A.push(npc(a, full ? a.enemy.body.hp : a.enemy.body.hpNow));
+    const B = foes.filter((f) => f.enemy?.body).map((f) => npc(f, f.enemy.body.hp));
+    return { A, B };
+  }
+
+  /** Прочитать существ; key — без повторов: один вид может стоять в обоих лагерях */
+  async #read(list) {
+    const keys = uniqueKeys(list);
+    return Promise.all(list.map(async (x, i) => ({
+      uuid: x.uuid, key: keys[i], camp: campOf(x), name: x.name ?? x.entry?.name, qty: x.qty, solo: !!x.solo, enemy: await Bestiary.enemy(x.uuid)
+    })));
+  }
+
+  /** Содействие для того, что сейчас в окне. Пока отряд, враги и веса те же, расчёт не повторяем: окно перерисовывается и по пустякам */
+  async #planNow(party, foes, allies) {
+    const d = this.draft;
+    const key = JSON.stringify([
+      d.basis, d.support, this.#stand(), Store.tuning().supportWeight, party.map((p) => this.#fighters.get(p.uuid)?.stamp),
+      d.foes.map((f) => [f.uuid, f.qty, f.side, !!f.solo, worldStamp(f.uuid)])
+    ]);
+    if (this.#planMemo?.key !== key) this.#planMemo = { key, plan: await this.#plan(party, foes, allies) };
+    return this.#planMemo.plan;
+  }
+
+  /** Содействие за весь бой: кто что применит и во сколько раз это меняет тяжесть боя */
+  async #plan(party, foes, allies = []) {
+    if (this.draft.support === false || !party.length || !foes.length) return null;
+    const { A, B } = this.#units(party, await this.#read(foes), await this.#read(allies));
+    if (!B.length) return null;
+    const plan = planSupport({ A, B });
+    return { ...plan, k: plan.factor ** Store.tuning().supportWeight };
   }
 
   #tables() {
@@ -177,30 +270,63 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
     return filterEntries(list, { sources, rules: from === "world" ? [] : rules, order, prefer, blacklist });
   }
 
-  #foes() {
-    return this.draft.foes.filter((f) => f.side !== "ally");
+  /** За кого отряд: "ally" — за «Других», "foe" — за «Одних», "none" — ни за кого */
+  #stand() {
+    return standOf(this.draft);
   }
 
+  /** Лагерь целиком: "foe" — «Одни», "ally" — «Другие» */
+  #camp(id) {
+    return this.draft.foes.filter((f) => campOf(f) === id);
+  }
+
+  /** Враги отряда: чужой лагерь, а если отряд ни за кого — оба */
+  #foes() {
+    const stand = this.#stand();
+    return this.draft.foes.filter((f) => isHostile(f, stand));
+  }
+
+  /** Кто дерётся за отряд */
   #allies() {
-    return this.draft.foes.filter((f) => f.side === "ally");
+    const stand = this.#stand();
+    return this.draft.foes.filter((f) => !isHostile(f, stand));
   }
 
   /**
    * Сколько опыта врагов снимают союзники: доля снятых хитов плюс доля принятых ударов.
-   * foes, allies: [{uuid, xp, qty}]. Кого-то не разобрали — прежняя оценка по опыту союзника.
+   * foes, allies: [{uuid, xp, qty, side}]. Кого-то не разобрали — прежняя оценка по опыту союзника.
+   * Отряд ни за кого (feud): союзников нет, но лагеря бьют и друг друга — каждый теряет часть своей угрозы.
    */
   async #relief(foes, allies, partySize, value) {
     const k = Store.tuning().allyRelief;
     const read = (list) => Promise.all(list.map(async (x) => ({ qty: x.qty, enemy: await Bestiary.enemy(x.uuid) })));
+    if (this.#stand() === "none") {
+      const one = foes.filter((f) => campOf(f) === "foe"), two = foes.filter((f) => campOf(f) === "ally");
+      const xp = (list) => list.reduce((n, f) => n + (f.xp ?? 0) * f.qty, 0);
+      const all = xp(foes);
+      if (!one.length || !two.length || !(all > 0)) return { share: null, n: 0 };
+      const v1 = value * xp(one) / all, v2 = value * xp(two) / all;
+      const feud = feudShare(await read(one), await read(two), partySize, { full: this.draft.basis === "full" });
+      const cut = (s, v) => Math.min(1, (s.dealt + s.taken) * k) * v;
+      // Кого-то не разобрали — слабый лагерь связывает сильный на свой опыт
+      return { share: null, n: Math.round(feud ? cut(feud.one, v1) + cut(feud.two, v2) : Math.min(v1, v2) * k) };
+    }
     const share = allies.length && foes.length ? allyShare(await read(foes), await read(allies), partySize, { full: this.draft.basis === "full" }) : null;
     if (share) return { share, n: Math.round(Math.min(1, (share.dealt + share.taken) * k) * value) };
     return { share, n: Math.round(allies.reduce((n, a) => n + (a.xp ?? 0) * a.qty, 0) * k) };
   }
 
-  async #shots(foes, party) {
-    const list = await Promise.all(foes.map(async (f) => ({ name: f.name, qty: f.qty, enemy: await Bestiary.enemy(f.uuid) })));
+  async #shots(foes, party, allies = []) {
+    const list = await this.#read(foes);
     // Строки идут в порядке отряда
-    return { list, rows: oneShotCheck(list, party.map((p) => pcTarget(p, this.draft.basis === "full"))) };
+    const targets = party.map((p) => pcTarget(p, this.draft.basis === "full"));
+    if (this.draft.support === false || !party.length) return { list, rows: oneShotCheck(list, targets) };
+    // К первому удару врага уже действует пассивное, наложенное заранее и реакции — остальное наложить не успеют
+    const { A, B } = this.#units(party, list, await this.#read(allies));
+    const quick = planSupport({ A, B, quick: true });
+    const armed = list.map((f) => ({ ...f, enemy: f.enemy ? quick.state("B", f.key, "w1")?.enemy ?? f.enemy : null }));
+    const rows = oneShotCheck(armed, targets.map((t) => ({ ...t, ...(quick.state("A", t.uuid, "w1")?.body ?? {}), uuid: t.uuid, name: t.name })));
+    return { list, rows };
   }
 
   /* --------------------------------- Контекст --------------------------------- */
@@ -208,10 +334,11 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
   async _prepareContext() {
     const ctx = {
       tab: this.#tab,
-      tabs: ["battle", "libs", "tuning", "boss"].map((id) => ({ id, label: loc(`Tabs.${id}`), active: id === this.#tab })),
+      tabs: ["battle", "support", "libs", "tuning", "boss"].map((id) => ({ id, label: loc(`Tabs.${id}`), active: id === this.#tab })),
       is: { [this.#tab]: true }
     };
     if (this.#tab === "battle") Object.assign(ctx, await this.#battleContext());
+    else if (this.#tab === "support") Object.assign(ctx, await this.#supportContext());
     else if (this.#tab === "libs") Object.assign(ctx, await this.#libsContext());
     else if (this.#tab === "tuning") Object.assign(ctx, await this.#tuningContext());
     else Object.assign(ctx, this.#bossContext());
@@ -222,18 +349,31 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
     const d = this.draft;
     const party = await this.#party();
     const { full, now, avg } = this.#numbers(party);
+    const stand = this.#stand();
     const foes = this.#foes();
     const allies = this.#allies();
+    const one = this.#camp("foe"), two = this.#camp("ally");
+    // Два лагеря лицом к лицу — когда есть вторая сторона, включён VS или отряд встал не как обычно
+    const duel = two.length > 0 || d.vs || stand !== "ally";
     const plain = rate(foes, full, d.rules, party.length);
     const { share, n: relief } = await this.#relief(foes, allies, party.length, plain.value);
-    const rFull = rate(foes, full, d.rules, party.length, relief);
-    const rNow = rate(foes, now, d.rules, party.length, relief);
+    // Содействие считаем для выбранного «сейчас / в полной силе» и тем же множителем правим вторую оценку
+    const plan = await this.#planNow(party, foes, allies);
+    const k = plan?.k ?? 1;
+    const rFull = rate(foes, full, d.rules, party.length, relief, k);
+    const rNow = rate(foes, now, d.rules, party.length, relief, k);
     const enemyOf = new Map();
-    const shots = await this.#shots(foes, party);
+    const shots = await this.#shots(foes, party, allies);
     const kills = shots.rows.filter((r) => r.kill);
     foes.forEach((x, i) => enemyOf.set(x, shots.list[i]?.enemy));
     for (const a of allies) enemyOf.set(a, await Bestiary.enemy(a.uuid));
-    const row = (x) => this.#foeContext(x, d.foes.indexOf(x), enemyOf.get(x));
+    const row = (x) => this.#foeContext(x, d.foes.indexOf(x), enemyOf.get(x), stand);
+    const camp = (id, list) => ({
+      id, title: loc(id === "foe" ? "Battle.CampOne" : "Battle.CampTwo"), list: list.map(row), any: list.length > 0,
+      size: list.length <= 2 ? "few" : list.length <= 4 ? "some" : "many",
+      xp: list.length ? fmt("Battle.CampXP", { xp: num(list.reduce((n, f) => n + (f.xp ?? 0) * f.qty, 0)) }) : "",
+      mine: stand === id, chip: loc(stand === id ? "Battle.StandOn" : "Battle.Stand")
+    });
     const unread = shots.list.filter((f) => !f.enemy || f.enemy.notes.some((n) => ["multiattack", "noDamage", "formula", "legendary", "spells"].includes(n)));
 
     const habitat = this.#choice("habitats", CONFIG.DND5E.habitats ?? {});
@@ -262,14 +402,20 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
       altText: basisFull ? fmt("Battle.AltNow", { pct: avgPct }) : loc("Battle.AltFull"),
       xpNote: [
         d.rules === "2014" && rFull.count ? fmt("Battle.Mult", { xp: num(rFull.xp), mult: num(rFull.mult, 1), value: num(Math.round(rFull.xp * rFull.mult)) }) : "",
-        relief && foes.length ? fmt("Battle.XPRelief", { xp: num(plain.value), n: num(relief) }) : ""
+        relief && foes.length ? fmt(stand === "none" ? "Battle.XPFeud" : "Battle.XPRelief", { xp: num(plain.value), n: num(relief) }) : "",
+        Math.abs(k - 1) >= 0.005 ? fmt("Battle.XPSupport", { f: num(k, 2) }) : ""
       ].filter(Boolean).join(" · "),
-      foes: foes.map(row), allies: allies.map(row), hasAllies: allies.length > 0,
+      sup: this.#supContext(plan, k, party.length > 0 && foes.length > 0 && (!!plan || d.support === false)),
+      foes: foes.map(row), duel, camps: duel ? [camp("foe", one), camp("ally", two)] : null,
       foeMode: foes.length <= 1 ? "big" : foes.length <= 3 ? "mid" : "row",
-      reliefText: !allies.length || !foes.length ? "" : share ? fmt("Battle.ReliefShare", {
-        n: num(relief), dmg: num(Math.round(share.damage)), hp: num(share.hp), dealt: pct(share.dealt), taken: pct(share.taken), rounds: FIGHT_ROUNDS
-      }) : fmt("Battle.Relief", { n: num(relief) }),
-      hasFoes: foes.length > 0,
+      // Строка под лагерями: что даёт отряду выбранная сторона
+      reliefText: !duel ? ""
+        : stand === "none" ? (one.length && two.length ? fmt("Battle.Feud", { n: num(relief) }) : loc("Battle.FeudOne"))
+          : !foes.length ? (allies.length ? loc("Battle.NoEnemy") : "")
+            : !allies.length ? "" : share ? fmt("Battle.ReliefShare", {
+              n: num(relief), dmg: num(Math.round(share.damage)), hp: num(share.hp), dealt: pct(share.dealt), taken: pct(share.taken), rounds: FIGHT_ROUNDS
+            }) : fmt("Battle.Relief", { n: num(relief) }),
+      hasFoes: foes.length > 0, hasAny: d.foes.length > 0,
       shot: foes.length && party.length ? {
         danger: kills.some((k) => k.solo), warn: kills.length > 0 && !kills.some((k) => k.solo),
         title: [
@@ -277,6 +423,7 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
           kills.some((k) => !k.solo) ? fmt("Shot.Focus", { names: kills.filter((k) => !k.solo).map((k) => k.name).join(", ") }) : ""
         ].filter(Boolean).join(" ") || loc("Shot.Safe"),
         coverage: fmt("Shot.Coverage", { ok: shots.list.length - unread.length, all: shots.list.length }),
+        limits: loc(d.support === false ? "Shot.Limits" : "Shot.LimitsSup"),
         unread: unread.map((u) => ({
           name: u.name, why: u.enemy ? u.enemy.notes.filter((n) => n !== "spellList" && n !== "anyAttack").map((n) => loc(`Note.${n}`)).join("; ") : loc("Note.missing")
         }))
@@ -292,13 +439,91 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
         busy: this.#busy, can: party.length > 0 && !this.#busy,
         count: Bestiary.loaded ? fmt("Pick.Count", { n: num((await this.#pool()).length) }) : loc("Pick.NotLoaded"),
         variants: this.#variants?.map((v, i) => ({
-          i, on: i === this.#taken, ...variantSides(v),
-          forParty: fmt("Pick.ForParty", { list: variantSides(v).allyTitle }),
+          i, on: i === this.#taken, ...variantSides(v, stand),
           info: fmt("Pick.Info", { xp: num(v.rating.value), label: loc(`Diff.${v.rating.label}`) }), outside: !v.inside,
           solo: v.solo.join(", "), focus: v.focus.join(", "), unsure: v.unsure, safe: !v.kills.length && !v.unsure
         })) ?? null,
         empty: this.#variants?.length === 0,
         outcome: this.#variants?.length ? outcomeText(this.#outcome) : "", grim: this.#outcome?.safe === 0
+      }
+    };
+  }
+
+  /** Строка «Содействие» на вкладке «Бой»: итог и сколько не учтено; подробности — на своей вкладке */
+  #supContext(plan, k, ready) {
+    if (!ready) return null;
+    if (!plan) return { off: true };
+    const p = plan.parts;
+    const bits = [
+      delta(p.foeDamage) ? fmt("Sup.FoeDamage", { v: delta(p.foeDamage) }) : "", delta(p.partyDamage) ? fmt("Sup.PartyDamage", { v: delta(p.partyDamage) }) : "",
+      delta(p.partyHp) ? fmt("Sup.PartyHp", { v: delta(p.partyHp) }) : "", delta(p.foeHp) ? fmt("Sup.FoeHp", { v: delta(p.foeHp) }) : ""
+    ].filter(Boolean);
+    return {
+      summary: bits.length ? bits.join(" · ") : loc("Sup.None"), factor: Math.abs(k - 1) >= 0.005 ? fmt("Sup.Factor", { f: num(k, 2) }) : "",
+      skippedN: new Set(plan.skipped.map((x) => `${splitName(x.by).name}|${x.name}`)).size
+    };
+  }
+
+  /** Вкладка «Содействие»: кто на чьей стороне, кто что применит, что это меняет и чего посчитать не удалось */
+  async #supportContext() {
+    const d = this.draft;
+    const party = await this.#party();
+    const foes = this.#foes(), allies = this.#allies();
+    if (!party.length || !foes.length) return { sup: null };
+    const plan = await this.#planNow(party, foes, allies);
+    if (!plan) return { sup: { off: d.support === false, unread: d.support !== false } };
+    const short = (name) => splitName(name).name;
+    const row = (e) => ({
+      name: e.name,
+      to: e.toSelf ? loc("Sup.self") : e.whole ? loc(e.foes ? "Sup.allFoes" : "Sup.all") : [...new Set(e.to.map(short))].join(", "),
+      how: [
+        fmt(`Sup.how_${e.how}`, { r: e.round }), e.conc ? loc("Sup.conc") : "",
+        e.foes && e.chance < 0.995 ? fmt("Sup.chance", { p: pct(e.chance) }) : "",
+        e.heal ? fmt(e.temp ? "Sup.temp" : "Sup.heal", { n: num(e.heal) }) : "", e.times > 1 ? `×${e.times}` : ""
+      ].filter(Boolean).join(", ")
+    });
+    // Состав сторон: чтобы было видно, кто с кем заодно
+    const face = (x, key, qty, ally = false) => ({ uuid: x.uuid, key, name: short(x.name), img: x.img || NO_IMAGE, alt: x.alt ?? "", qty, many: qty > 1, ally });
+    // Существо можно отметить «сам по себе» прямо здесь: i — его место в черновике. Ключи — те же, что у расчёта
+    const npc = (x, key, ally) => ({ ...face(x, key, x.qty, ally), npc: true, i: d.foes.indexOf(x), solo: !!x.solo });
+    const keysA = uniqueKeys(allies), keysB = uniqueKeys(foes);
+    const rosterA = [...party.map((p) => face(p, p.uuid, 1)), ...allies.map((a, i) => npc(a, keysA[i], true))];
+    const rosterB = foes.map((f, i) => npc(f, keysB[i], false));
+    const groups = (side, roster) => {
+      const out = [];
+      for (const e of plan.log) {
+        if (e.side !== side) continue;
+        let g = out.find((x) => x.key === e.byKey);
+        if (!g) {
+          const who = roster.find((r) => r.key === e.byKey);
+          out.push((g = { key: e.byKey, uuid: who?.uuid ?? e.byKey, name: who?.name ?? short(e.by), img: who?.img ?? NO_IMAGE, alt: who?.alt ?? "", qty: who?.qty ?? 1, many: who?.many, solo: !!who?.solo, rows: [] }));
+        }
+        g.rows.push(row(e));
+      }
+      return out;
+    };
+    // Число и цвет: зелёное — отряду на руку, красное — во вред
+    const stat = (key, ratio, goodUp) => ({ label: loc(`Sup.l_${key}`), value: delta(ratio) || "0 %", tone: !delta(ratio) ? "flat" : (ratio > 1) === goodUp ? "good" : "bad" });
+    const p = plan.parts;
+    // Неучтённое — по причинам: «призыв: Жозефина — Фамильяр; Доктор Лихт — Могильный заряд, Оживление оружия»
+    const seen = new Set();
+    const reasons = new Map();
+    for (const x of plan.skipped) {
+      const who = short(x.by);
+      if (seen.has(`${who}|${x.name}`)) continue;
+      seen.add(`${who}|${x.name}`);
+      const people = reasons.get(x.why) ?? reasons.set(x.why, new Map()).get(x.why);
+      people.set(who, [...(people.get(who) ?? []), x.detail && x.why !== "soft" ? `${x.name} (${x.detail})` : x.name]);
+    }
+    return {
+      sup: {
+        sides: [
+          { id: "A", cls: "l", title: loc("Battle.Party"), roster: rosterA, groups: groups("A", rosterA), stats: [stat("partyDamage", p.partyDamage, true), stat("partyHp", p.partyHp, true)] },
+          { id: "B", cls: "r", title: loc("Battle.Foes"), roster: rosterB, groups: groups("B", rosterB), stats: [stat("foeDamage", p.foeDamage, false), stat("foeHp", p.foeHp, false)] }
+        ],
+        factor: num(plan.k, 2), factorTone: Math.abs(plan.k - 1) < 0.005 ? "flat" : plan.k > 1 ? "bad" : "good",
+        skipped: [...reasons].map(([why, people]) => ({ why: loc(`Sup.why_${why}`), list: [...people].map(([who, names]) => `${who} — ${names.join(", ")}`).join("; ") })),
+        skippedN: seen.size, feud: this.#stand() === "none"
       }
     };
   }
@@ -364,10 +589,10 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
     };
   }
 
-  #foeContext(x, i, enemy) {
+  #foeContext(x, i, enemy, stand) {
     const notes = (enemy?.notes ?? ["missing"]).filter((n) => n !== "spellList").map((n) => loc(`Note.${n}`));
     return {
-      ...x, i, ally: x.side === "ally", cr: crText(x.cr), xpText: num(x.xp),
+      ...x, i, mine: !isHostile(x, stand), cr: crText(x.cr), xpText: num(x.xp),
       info: fmt("Battle.FoeInfo", { cr: crText(x.cr), xp: num(x.xp) }),
       attacks: enemy?.multi?.text ?? (enemy ? loc("Battle.OneAction") : ""), notes: notes.join("; ")
     };
@@ -436,7 +661,7 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
       conditions: Object.keys(CONDITION_FACTORS).map((id) => ({
         id, label: CONFIG.DND5E.conditionTypes?.[id]?.name ?? (id === "dead" ? loc("Tuning.dead") : id), v: pct(t.conditions[id]), name: `conditions.${id}`
       })),
-      exhaustion: pct(t.exhaustionStep), minor: pct(t.minorResource), ally: pct(t.allyRelief),
+      exhaustion: pct(t.exhaustionStep), minor: pct(t.minorResource), ally: pct(t.allyRelief), support: pct(t.supportWeight),
       slots: t.slotCost.map((v, i) => ({ level: i + 1, v, name: `slotCost.${i}` }))
     };
   }
@@ -511,19 +736,32 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
     ev.preventDefault();
     const data = foundry.applications.ux.TextEditor.implementation.getDragEventData(ev);
     if (data?.type !== "Actor" || !data.uuid) return;
-    // Существо, брошенное на сторону отряда, встаёт за отряд
-    await this.addActor(await fromUuid(data.uuid), { ally: ev.target.closest?.("[data-drop]")?.dataset.drop === "party" });
+    const zone = ev.target.closest?.("[data-drop]")?.dataset.drop;
+    await this.addActor(await fromUuid(data.uuid), zone === "party" ? { party: true } : { ally: zone === "ally" });
   }
 
-  /** Добавить перетащенное: персонажа или группу — в отряд, существо — во враги, столкновение — в черновик */
-  async addActor(actor, { ally = false } = {}) {
+  /**
+   * Добавить перетащенное: персонажа или группу — в отряд, существо — в лагерь, столкновение — в черновик.
+   * ally — во второй лагерь («Другие»); party — существо брошено на сторону отряда и встаёт за него.
+   */
+  async addActor(actor, { ally = false, party = false } = {}) {
     const d = this.draft;
     if (!actor) return;
+    if (party && actor.type === "npc") {
+      const stand = this.#stand();
+      // Отряд ни за кого, а оба лагеря уже заняты: чью сторону принять, решает ГМ
+      if (stand === "none" && this.#camp("ally").length) return ui.notifications.warn(loc("Warnings.NoStand"));
+      if (stand === "none") this.#setStand("ally");
+      ally = this.#stand() === "ally";
+    }
     if (actor.type === "character") {
       if (!d.party.includes(actor.uuid)) d.party.push(actor.uuid);
     } else if (actor.type === "group") this.#addGroup(actor);
-    else if (actor.type === "encounter") Object.assign(d, await readEncounter(actor));
-    else if (actor.type === "npc") this.#addFoe(entryFromActor(actor), ally);
+    else if (actor.type === "encounter") {
+      const { stand, ...rest } = await readEncounter(actor);
+      this.#setStand(stand);
+      Object.assign(d, rest);
+    } else if (actor.type === "npc") this.#addFoe(entryFromActor(actor), ally);
     else return ui.notifications.warn(loc("Warnings.BadDrop"));
     this.#tab = "battle";
     return this.#touch();
@@ -551,7 +789,7 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
       d[field] = value;
       return this.#touch({ render: false });
     }
-    if (field === "safeFirst" || field === "vs") {
+    if (field === "safeFirst" || field === "vs" || field === "support") {
       d[field] = value;
       return this.#touch();
     }
@@ -593,7 +831,7 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
     else if (kind === "slotCost") {
       t.slotCost = [...Store.tuning().slotCost];
       t.slotCost[Number(id)] = v;
-    } else if (kind === "exhaustionStep" || kind === "minorResource" || kind === "allyRelief") t[kind] = Math.min(100, v) / 100;
+    } else if (kind === "exhaustionStep" || kind === "minorResource" || kind === "allyRelief" || kind === "supportWeight") t[kind] = Math.min(100, v) / 100;
     await Store.save("tuning", t);
     this.render();
   }
@@ -659,9 +897,41 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
     this.#touch();
   }
 
-  static #onSwapSide(ev, el) {
+  /** «Сам по себе»: своей стороне не помогает и помощи от неё не получает */
+  static #onFoeSolo(ev, el) {
     const foe = this.draft.foes[this.#foeAt(el)];
-    foe.side = foe.side === "ally" ? "foe" : "ally";
+    if (!foe) return;
+    foe.solo = !foe.solo;
+    this.#touch();
+  }
+
+  static #onSwapSide(ev, el) {
+    const foes = this.draft.foes;
+    const foe = foes[this.#foeAt(el)];
+    if (!foe) return;
+    const side = foe.side === "ally" ? "foe" : "ally";
+    // В том лагере такие уже стоят — встаёт к ним, а не второй строкой
+    const same = foes.find((f) => f !== foe && f.uuid === foe.uuid && campOf(f) === side);
+    if (same) {
+      same.qty += foe.qty;
+      foes.splice(foes.indexOf(foe), 1);
+    } else foe.side = side;
+    this.#touch();
+  }
+
+  /** Отряд сменил сторону: карточки подбора собраны под прежние роли и больше не годятся */
+  #setStand(stand) {
+    if (stand === this.#stand()) return;
+    this.draft.stand = stand;
+    this.#variants = null;
+    this.#taken = -1;
+    this.#outcome = null;
+  }
+
+  /** «Встать за них»: отряд за этот лагерь; повторный щелчок — ни за кого */
+  static #onStand(ev, el) {
+    const camp = el.dataset.camp === "ally" ? "ally" : "foe";
+    this.#setStand(this.#stand() === camp ? "none" : camp);
     this.#touch();
   }
 
@@ -671,6 +941,7 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
   }
 
   static #onClearFoes() {
+    this.#setStand("ally");
     Object.assign(this.draft, { foes: [], name: "", encounter: "" });
     this.#taken = -1;
     this.#touch();
@@ -680,8 +951,8 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
     const index = this.#foeAt(el);
     const party = await this.#party();
     const { full, now } = this.#numbers(party);
-    const ally = this.draft.foes[index].side === "ally";
-    const pool = ally ? await this.#allyPool() : await this.#pool();
+    // Замену тому, кто за отряд, ищем среди тех, кто может за него встать
+    const pool = isHostile(this.draft.foes[index], this.#stand()) ? await this.#pool() : await this.#allyPool();
     const exclude = [];
     let entry = null;
     for (let i = 0; i < 8; i++) {
@@ -697,7 +968,7 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
     }
     if (!entry) return ui.notifications.warn(loc("Warnings.NoReplacement"));
     const old = this.draft.foes[index];
-    this.draft.foes[index] = { ...pickEntry(entry), qty: entry.unique ? 1 : old.qty, locked: old.locked, side: old.side };
+    this.draft.foes[index] = { ...pickEntry(entry), qty: entry.unique ? 1 : old.qty, locked: old.locked, side: old.side, ...(old.solo ? { solo: true } : {}) };
     this.#touch();
   }
 
@@ -723,7 +994,10 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
     this.#busy = true;
     await this.render();
     try {
-      this.#variants = await this.build();
+      const stand = this.#stand();
+      const list = await this.build();
+      // Пока подбирали, отряд сменил сторону — карточки собраны под прежние роли
+      this.#variants = this.#stand() === stand ? list : null;
       this.#taken = -1;
     } finally {
       this.#busy = false;
@@ -734,36 +1008,66 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
   /** Подобрать 3–5 вариантов; каждый проверен на ваншот */
   async build() {
     const d = this.draft;
+    const stand = this.#stand();
     const party = await this.#party();
     const { full, now } = this.#numbers(party);
+    // Подбор ставит врагов отряда к «Одним», а вторую сторону — к «Другим». Отряд за «Одних» — лагеря меняются местами
+    const flip = d.vs && stand === "foe";
+    // Без VS подбор лагерей не знает: закреплённые остаются в своём, новые встают к врагам отряда
+    const enemyCamp = stand === "foe" ? "ally" : "foe";
+    const lockedIn = (camp) => this.#camp(camp).filter((f) => f.locked);
     const opts = {
       pool: await this.#pool(), thresholds: d.basis === "full" ? full : now, rules: d.rules, partySize: party.length,
-      target: d.target[d.rules], composition: d.composition, locked: this.#foes().filter((f) => f.locked), count: d.safeFirst ? 150 : d.vs ? 60 : 10
+      target: d.target[d.rules], composition: d.composition, count: d.safeFirst ? 150 : d.vs ? 60 : 10,
+      locked: d.vs ? lockedIn(flip ? "ally" : "foe") : this.#foes().filter((f) => f.locked)
     };
-    const variants = d.vs
-      ? buildVsVariants({ ...opts, allyPool: await this.#allyPool(), lockedAllies: this.#allies().filter((f) => f.locked), reliefShare: Store.tuning().allyRelief })
-      : buildVariants(opts);
+    // Отряд ни за кого: вторая сторона врагов не оттягивает, а добавляется к ним — в черновой прикидке на 60 % своего опыта
+    const vsOpts = d.vs ? {
+      allyPool: await this.#allyPool(), lockedAllies: lockedIn(flip ? "foe" : "ally"), reliefShare: stand === "none" ? -0.6 : Store.tuning().allyRelief
+    } : null;
+    const make = (o) => {
+      if (!d.vs) return buildVariants(o).map((v) => ({ ...v, foes: v.foes.map((x) => ({ ...x, side: x.locked ? campOf(x.entry) : enemyCamp })) }));
+      const list = buildVsVariants({ ...o, ...vsOpts });
+      if (flip) for (const v of list) v.foes = v.foes.map((x) => ({ ...x, side: campOf(x) === "ally" ? "foe" : "ally" }));
+      return list;
+    };
+    const item = (x) => ({ name: x.entry.name, uuid: x.entry.uuid, qty: x.qty, xp: x.entry.xp, side: x.side, solo: !!x.locked && !!x.entry.solo });
+    const sides = (v) => [v.foes.filter((x) => isHostile(x, stand)).map(item), v.foes.filter((x) => !isHostile(x, stand)).map(item)];
+    // Содействие сдвигает оценку: по пробным вариантам узнаём, насколько, и целим подбор с поправкой
+    let aim = 1;
+    if (d.support !== false) {
+      const probe = make({ ...opts, count: 6 }).slice(0, 6);
+      await Bestiary.prefetch(probe.flatMap((x) => x.foes.map((y) => y.entry.uuid)));
+      const ks = [];
+      for (const v of probe) ks.push((await this.#plan(party, ...sides(v)))?.k ?? 1);
+      ks.sort((a, b) => a - b);
+      if (ks.length) aim = 1 / Math.max(0.6, Math.min(1.6, ks[Math.floor(ks.length / 2)]));
+    }
+    const variants = make({ ...opts, thresholds: opts.thresholds.map((t) => Math.round(t * aim)) });
     // Ищем безопасные, пока не наберётся пять; неразобранный урон безопасным не считаем
     const checked = [];
     let safe = 0, hits = 0;
-    const win = d.vs ? targetWindow(opts.target, opts.thresholds, d.rules) : null;
+    const win = targetWindow(opts.target, opts.thresholds, d.rules);
     for (const [i, v] of variants.entries()) {
       // Существа читаем пачками: дальше нужного места не забегаем
       if (i % 30 === 0) await Bestiary.prefetch(variants.slice(i, i + 30).flatMap((x) => x.foes.map((y) => y.entry.uuid)));
-      const enemies = v.foes.filter((x) => x.side !== "ally");
-      const foes = enemies.map((x) => ({ name: x.entry.name, uuid: x.entry.uuid, qty: x.qty }));
-      const { list, rows } = await this.#shots(foes, party);
+      const enemies = v.foes.filter((x) => isHostile(x, stand));
+      const [foes, side] = sides(v);
+      const { list, rows } = await this.#shots(foes, party, side);
       v.solo = rows.filter((r) => r.kill && r.solo).map((r) => r.name);
       v.focus = rows.filter((r) => r.kill && !r.solo).map((r) => r.name);
       v.kills = [...v.solo, ...v.focus];
       v.unsure = list.some((x) => !x.enemy || x.enemy.notes.some((n) => ["multiattack", "noDamage"].includes(n)));
       // Столпы, призванное оружие и прочее без атак врагами не считаем
       v.blank = list.some((x, k) => !enemies[k].locked && (!x.enemy || x.enemy.notes.includes("noDamage")));
-      if (d.vs) {
-        // Подбирали по опыту союзника; теперь, когда все прочитаны, считаем его настоящий вклад
-        const side = v.foes.filter((x) => x.side === "ally").map((x) => ({ uuid: x.entry.uuid, xp: x.entry.xp, qty: x.qty }));
-        const { n } = await this.#relief(foes, side, party.length, Math.round(v.rating.xp * v.rating.mult));
-        v.rating = rate(enemies.map((x) => ({ xp: x.entry.xp, qty: x.qty })), opts.thresholds, d.rules, party.length, n);
+      const k = (await this.#plan(party, foes, side))?.k ?? 1;
+      // Отряд ни за кого, а враги стоят в обоих лагерях (без VS — закреплённые): их драка считается всё равно
+      const feud = stand === "none" && enemies.some((x) => campOf(x) === "ally") && enemies.some((x) => campOf(x) === "foe");
+      if (d.vs || feud || k !== 1 || aim !== 1) {
+        // Подбирали по опыту; теперь, когда все прочитаны, считаем настоящий вклад союзника и содействие сторон
+        const xps = enemies.map((x) => ({ xp: x.entry.xp, qty: x.qty }));
+        const n = d.vs || feud ?(await this.#relief(foes, side, party.length, rate(xps, opts.thresholds, d.rules, party.length).value)).n : 0;
+        v.rating = rate(xps, opts.thresholds, d.rules, party.length, n, k);
         v.inside = v.rating.value >= win.min && v.rating.value <= win.max;
         v.miss = v.inside ? 0 : Math.min(Math.abs(v.rating.value - win.min), Math.abs(v.rating.value - win.max));
       }
@@ -782,7 +1086,7 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
     const doomed = good || !checked.length ? [] : checked[0].kills.filter((n) => checked.every((v) => v.kills.includes(n)));
     const hp = new Map(party.map((p) => [p.name, pcTarget(p, d.basis === "full").hp]));
     this.#outcome = d.safeFirst ? { n: seen, safe: good, doomed: doomed.map((name) => ({ name, hp: hp.get(name) ?? 0 })) } : null;
-    return distinct(checked).slice(0, 5);
+    return distinct(checked, stand).slice(0, 5);
   }
 
   static #onTake(ev, el) {
@@ -790,7 +1094,7 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
     const v = this.#variants?.[i];
     if (!v) return;
     this.#taken = i;
-    this.draft.foes = v.foes.map((x) => ({ ...pickEntry(x.entry), qty: x.qty, locked: !!x.locked, side: x.side ?? "foe" }));
+    this.draft.foes = v.foes.map((x) => ({ ...pickEntry(x.entry), qty: x.qty, locked: !!x.locked, side: x.side ?? "foe", ...(x.locked && x.entry.solo ? { solo: true } : {}) }));
     this.#touch();
   }
 
@@ -816,7 +1120,8 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
     if (!canvas?.scene) return ui.notifications.warn(loc("Encounter.NoScene"));
     const actor = await this.saveEncounter();
     if (!actor) return;
-    this.minimize();
+    // Ждём, пока окно свернётся: иначе быстрая расстановка разворачивает его раньше, и оно остаётся свёрнутым
+    await this.minimize();
     try {
       const tokens = await placeEncounter(actor);
       if (tokens?.length) ui.notifications.info(fmt("Encounter.Placed", { n: tokens.length }));
@@ -896,22 +1201,28 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
   }
 }
 
-/** Враги сверху, союзники снизу — между ними черта «VS» */
-function variantSides(v) {
-  const side = (ally) => v.foes.filter((x) => (x.side === "ally") === ally);
+/** Слева от черты «VS» — враги отряда, справа — те, кто за него; отряд ни за кого — лагеря как есть */
+function variantSides(v, stand) {
+  const feud = stand === "none";
+  const left = v.foes.filter((x) => (feud ? campOf(x) === "foe" : isHostile(x, stand)));
+  const right = v.foes.filter((x) => !left.includes(x));
   const title = (list) => list.map((x) => `${x.entry.name} ×${x.qty}`).join(", ");
   const pics = (list) => list.map((x) => ({ img: x.entry.img, alt: x.entry.alt, many: x.qty > 1, name: x.entry.name, qty: x.qty, uuid: x.entry.uuid, key: x.entry.key }));
-  const foes = side(false), allies = side(true);
-  return { title: title(foes), foes: pics(foes), allyTitle: title(allies), allies: pics(allies), hasAllies: allies.length > 0 };
+  return {
+    title: title(left), foes: pics(left), allies: pics(right), hasAllies: right.length > 0,
+    forParty: right.length ? fmt(feud ? "Pick.Versus" : "Pick.ForParty", { list: title(right) }) : ""
+  };
 }
 
 /** Сначала варианты с разными врагами и разными союзниками */
-function distinct(list) {
+function distinct(list, stand) {
   const used = new Set();
   const first = [], rest = [];
+  // Вторая сторона подбора: кто за отряд, а если он ни за кого — лагерь «Другие»
+  const other = (x) => (stand === "none" ? campOf(x) === "ally" : !isHostile(x, stand));
   for (const v of list) {
     const keys = v.foes.filter((x) => !x.locked).map((x) => x.entry.key);
-    const main = [keys[0], v.foes.find((x) => x.side === "ally" && !x.locked)?.entry.key].filter(Boolean);
+    const main = [keys[0], v.foes.find((x) => other(x) && !x.locked)?.entry.key].filter(Boolean);
     if (main.some((k) => used.has(k))) rest.push(v);
     else {
       first.push(v);

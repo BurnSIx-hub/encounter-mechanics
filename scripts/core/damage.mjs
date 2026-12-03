@@ -286,9 +286,25 @@ const clampHit = (p) => Math.max(0.05, Math.min(0.95, p));
 export const hitChance = (toHit, ac) => clampHit((21 + toHit - ac) / 20);
 export const saveChance = (bonus, dc) => Math.max(0, Math.min(1, (21 + bonus - dc) / 20));
 
+/** Несколько источников одного и того же: доля случаев, когда действует хоть один */
+export const anyOf = (...w) => 1 - w.reduce((n, x) => n * (1 - Math.max(0, Math.min(1, x || 0))), 1);
+
+/** Доли бросков с преимуществом и с помехой; когда есть и то и другое — бросок обычный */
+function rollMix(adv, dis) {
+  const a = adv * (1 - dis), d = dis * (1 - adv);
+  return { a, d, n: 1 - a - d };
+}
+
+const weight = (map, t) => Math.max(map?.[t] ?? 0, map?.all ?? 0);
+
+/** Цель может нести доли: drW/diW — сопротивление и иммунитет, которые действуют часть боя */
 function typeFactor(types, target) {
-  if (!types?.length) return 1;
-  const one = (t) => (target.di?.includes(t) ? 0 : (target.dr?.includes(t) ? 0.5 : 1) * (target.dv?.includes(t) ? 2 : 1));
+  if (!types?.length) return 1 - 0.5 * (target.drW?.all ?? 0);
+  const one = (t) => {
+    if (target.di?.includes(t)) return 0;
+    const res = target.dr?.includes(t) ? 0.5 : 1 - 0.5 * weight(target.drW, t);
+    return res * (1 - weight(target.diW, t)) * (target.dv?.includes(t) ? 2 : 1);
+  };
   return Math.max(...types.map(one));
 }
 
@@ -308,30 +324,52 @@ export function activityDamage(act, target) {
   return act.times > 1 ? { ...v, expected: v.expected * act.times, full: v.full * act.times } : v;
 }
 
+/**
+ * Атака: act.adv / act.dis — доля своих бросков с преимуществом и помехой, act.melee === false — дальнобойная.
+ * Цель: grantAdv / grantDis / grantAdvMelee / grantDisRanged, grantAtk (бонус к броскам по ней), critMelee.
+ * Спасбросок: saveAdv / saveDis / saveAuto по характеристикам (или all), magicRes против act.spell.
+ */
 function singleHit(act, target) {
   const { dice, avg } = rollDamage(act, target);
   if (act.kind === "attack") {
-    const p = hitChance(act.toHit, target.ac);
-    return { expected: p * avg + 0.05 * dice, full: avg, p };
+    const p = hitChance(act.toHit + (target.grantAtk ?? 0), target.ac);
+    const ranged = act.melee === false;
+    const m = rollMix(anyOf(act.adv, target.grantAdv, ranged ? 0 : target.grantAdvMelee), anyOf(act.dis, target.grantDis, ranged ? target.grantDisRanged : 0));
+    const hit = m.a * (1 - (1 - p) ** 2) + m.d * p * p + m.n * p;
+    const crit = m.a * 0.0975 + m.d * 0.0025 + m.n * 0.05;
+    // Парализованного в упор бьют критом
+    const sure = ranged ? 0 : (target.critMelee ?? 0);
+    return { expected: hit * avg + (crit + sure * Math.max(0, hit - crit)) * dice, full: avg, p: hit };
   }
   if (act.kind === "save") {
     const bonus = target.saves?.[act.ability] ?? 0;
-    const pass = saveChance(bonus, act.dc);
+    const base = saveChance(bonus, act.dc);
+    const m = rollMix(
+      anyOf(target.saveAdv?.[act.ability], target.saveAdv?.all, act.spell && target.magicRes ? 1 : 0),
+      anyOf(target.saveDis?.[act.ability], target.saveDis?.all)
+    );
+    const pass = (m.a * (1 - (1 - base) ** 2) + m.d * base * base + m.n * base) * (1 - weight(target.saveAuto, act.ability));
     const onPass = act.onSave === "half" ? 0.5 : act.onSave === "full" ? 1 : 0;
     return { expected: avg * (1 - pass + pass * onPass), full: avg, p: 1 - pass };
   }
   return { expected: avg, full: avg, p: 1 };
 }
 
-const ZERO = { expected: 0, full: 0 };
+/** Шанс, что цель провалит спасбросок: для помех без урона */
+export function failChance(ability, dc, target, spell = false) {
+  return singleHit({ kind: "save", ability, dc, spell, onSave: "none", damage: [{ dice: 0, flat: 1, types: [] }] }, { ...target, drW: null }).p;
+}
+
+const ZERO = { expected: 0, full: 0, any: 0 };
 const best = (list) => list.reduce((a, b) => (b.expected > a.expected ? b : a), ZERO);
 
-/** Предмет целиком: атака + довески на попадании (яд и т. п.) */
+/** Предмет целиком: атака + довески на попадании (яд и т. п.); any — шанс, что удар достанет цель */
 export function itemDamage(item, target) {
   const main = item.acts.filter((a) => !a.rider);
   const riders = item.acts.filter((a) => a.rider);
-  const top = best(main.map((a) => ({ ...activityDamage(a, target), kind: a.kind })));
-  if (!riders.length || top.kind !== "attack") return top;
+  const top = best(main.map((a) => ({ ...activityDamage(a, target), kind: a.kind, times: a.times ?? 1 })));
+  const weapon = top.kind === "attack" && !main.some((a) => a.spell);
+  if (top.kind !== "attack") return { ...top, any: 0, weapon: false };
   const p = top.p;
   let { expected, full } = top;
   for (const r of riders) {
@@ -339,28 +377,46 @@ export function itemDamage(item, target) {
     expected += p * v.expected;
     full += v.full;
   }
-  return { expected, full };
+  return { expected, full, p, any: 1 - (1 - p) ** top.times, weapon };
 }
 
-/**
- * Урон врага за раунд по одной цели.
- * enemy: {items:[{id,name,timing,cost,acts}], multi:{routines}|null, legendary:number}
- */
-export function enemyRound(enemy, target) {
+/** Довесок раз в ход (скрытая атака): нужен хоть один попавший удар */
+function onceDamage(enemy, target) {
+  let avg = 0;
+  for (const o of enemy.once ?? []) avg += rollDamage(o, target).avg * (o.w ?? 1);
+  return avg;
+}
+
+/** Все ходы за действие: одиночные умения и связки мультиатаки */
+function mainOptions(enemy, target) {
   const byId = new Map(enemy.items.map((i) => [i.id, i]));
   const val = (i) => itemDamage(i, target);
-  const actions = enemy.items.filter((i) => i.timing === "action");
-  const options = actions.map(val);
+  const options = enemy.items.filter((i) => i.timing === "action").map((i) => ({ ...val(i), pool: i.pool }));
   for (const r of enemy.multi?.routines ?? []) {
-    let e = 0, f = 0;
+    let e = 0, f = 0, miss = 1;
     for (const s of r) {
       const v = best(s.items.map((id) => byId.get(id)).filter(Boolean).map(val));
       e += s.count * v.expected;
       f += s.count * v.full;
+      miss *= (1 - (v.any ?? 0)) ** s.count;
     }
-    options.push({ expected: e, full: f });
+    options.push({ expected: e, full: f, any: 1 - miss, pool: null });
   }
-  const main = best(options);
+  // Лишняя атака оружием от ускорения: лучший одиночный удар
+  const single = best(enemy.items.filter((i) => i.timing === "action").map(val).filter((v) => v.weapon));
+  return { options, single, val };
+}
+
+/**
+ * Урон врага за раунд по одной цели.
+ * enemy: {items:[{id,name,timing,cost,acts}], multi:{routines}|null, legendary:number,
+ *         scale — доля боя, когда он вообще действует, extra — доля раундов с лишней атакой, once — довески раз в ход}
+ */
+export function enemyRound(enemy, target) {
+  const { options, single, val } = mainOptions(enemy, target);
+  const once = onceDamage(enemy, target);
+  const withOnce = options.map((o) => ({ ...o, expected: o.expected + o.any * once, full: o.full + (o.any > 0 ? once : 0) }));
+  const main = best(withOnce);
   const bonus = best(enemy.items.filter((i) => i.timing === "bonus").map(val));
   let leg = ZERO;
   if (enemy.legendary) {
@@ -375,19 +431,20 @@ export function enemyRound(enemy, target) {
     }
     leg = dp[enemy.legendary];
   }
+  const extra = enemy.extra ?? 0;
   return {
-    expected: main.expected + bonus.expected + leg.expected,
-    full: main.full + bonus.full + leg.full
+    expected: (main.expected + bonus.expected + leg.expected + extra * single.expected) * (enemy.scale ?? 1),
+    full: main.full + bonus.full + leg.full + (extra > 0 ? single.full : 0)
   };
 }
 
 /** Урон существа за несколько раундов: ячейки и «раз в день» кончаются */
 export function enemySustained(enemy, target, rounds = 3) {
-  const byId = new Map(enemy.items.map((i) => [i.id, i]));
-  const spend = (timing, extra = []) => {
+  const { options, single, val } = mainOptions(enemy, target);
+  const once = onceDamage(enemy, target);
+  const spend = (list) => {
     const left = new Map();
-    const list = [...enemy.items.filter((i) => i.timing === timing).map((i) => ({ pool: i.pool, v: itemDamage(i, target).expected })), ...extra]
-      .sort((a, b) => b.v - a.v);
+    list.sort((a, b) => b.v - a.v);
     let total = 0, r = rounds;
     for (const o of list) {
       if (r <= 0 || o.v <= 0) break;
@@ -402,11 +459,11 @@ export function enemySustained(enemy, target, rounds = 3) {
     }
     return total;
   };
-  const routines = (enemy.multi?.routines ?? []).map((r) => ({
-    pool: null, v: r.reduce((n, s) => n + s.count * best(s.items.map((id) => byId.get(id)).filter(Boolean).map((i) => itemDamage(i, target))).expected, 0)
-  }));
-  const only = { ...enemy, items: enemy.items.filter((i) => i.timing === "legendary"), multi: null };
-  return spend("action", routines) + spend("bonus") + rounds * enemyRound(only, target).expected;
+  const main = spend(options.map((o) => ({ pool: o.pool, v: o.expected + o.any * once })));
+  const bonus = spend(enemy.items.filter((i) => i.timing === "bonus").map((i) => ({ pool: i.pool, v: val(i).expected })));
+  const only = { ...enemy, items: enemy.items.filter((i) => i.timing === "legendary"), multi: null, scale: 1, extra: 0, once: null };
+  const total = main + bonus + rounds * enemyRound(only, target).expected + rounds * (enemy.extra ?? 0) * single.expected;
+  return total * (enemy.scale ?? 1);
 }
 
 /** Сколько раундов длится обычный бой */
@@ -436,6 +493,22 @@ export function allyShare(foes, allies, partySize, { full = false, rounds = FIGH
     taken += a.qty * (incoming > 0 ? Math.min(own, aimed) / incoming : 1 / heads);
   }
   return { dealt: Math.min(1, damage / hp), taken: Math.min(1, taken), damage, hp };
+}
+
+/**
+ * Отряд ни за кого: два лагеря бьют и отряд, и друг друга. Какую долю своей угрозы отряду каждый лагерь теряет в этой драке.
+ * one, two: [{qty, enemy}]. Цели выбираются по головам, поэтому на чужой лагерь уходит лишь часть ударов — остальное достаётся отряду.
+ * @returns {{one:{dealt:number, taken:number}, two:{dealt:number, taken:number}}|null} доли 0–1; null — считать не из чего
+ */
+export function feudShare(one, two, partySize, opts = {}) {
+  const a = allyShare(one, two, partySize, opts), b = allyShare(two, one, partySize, opts);
+  if (!a || !b) return null;
+  const heads = (list) => list.reduce((n, x) => n + x.qty, 0);
+  const n1 = heads(one), n2 = heads(two);
+  return {
+    one: { dealt: a.dealt * n1 / (n1 + partySize), taken: a.taken },
+    two: { dealt: b.dealt * n2 / (n2 + partySize), taken: b.taken }
+  };
 }
 
 /**

@@ -70,12 +70,13 @@ export const TARGETS = { 2024: ["low", "moderate", "high"], 2014: ["easy", "medi
  * @param {number[]} thresholds из partyThresholds
  * @returns {{xp:number, value:number, mult:number, label:string|null}}
  */
-export function rate(foes, thresholds, rules = "2024", partySize = 4, relief = 0) {
+export function rate(foes, thresholds, rules = "2024", partySize = 4, relief = 0, factor = 1) {
   const count = foes.reduce((n, f) => n + f.qty, 0);
   const xp = foes.reduce((n, f) => n + f.qty * f.xp, 0);
   const mult = rules === "2014" ? multiplier2014(count, partySize) : 1;
   // relief — опыт врагов, который оттягивают союзники
-  const value = Math.max(0, Math.round(xp * mult - relief));
+  // factor — содействие: во сколько раз баффы и помехи сторон меняют тяжесть боя
+  const value = Math.max(0, Math.round((xp * mult - relief) * factor));
   let label = null;
   if (count && partySize) {
     if (!thresholds.some((t) => t > 0)) label = LABELS[rules].at(-1);

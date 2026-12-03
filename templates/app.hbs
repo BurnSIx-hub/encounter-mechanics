@@ -5,13 +5,14 @@
 
   {{#if is.battle}}
   {{#*inline "foe"}}
-  <article class="em-foe {{#if ally}}em-ally{{/if}}" data-foe="{{i}}" data-uuid="{{uuid}}" data-key="{{key}}" data-name="{{name}}">
+  <article class="em-foe {{#if mine}}em-mine{{/if}}" data-foe="{{i}}" data-uuid="{{uuid}}" data-key="{{key}}" data-name="{{name}}">
     <img class="em-subject" src="{{img}}" data-alt="{{alt}}" alt="" data-action="openActor" decoding="async">
     <div class="em-foe-body">
       <b class="em-name" data-tooltip="{{name}}">{{name}}</b>
       <div class="em-small em-muted">{{info}}</div>
       <div class="em-small em-atk">{{attacks}}</div>
       {{#if notes}}<div class="em-small em-warn-text"><i class="fa-solid fa-circle-question"></i> {{notes}}</div>{{/if}}
+      {{#if solo}}<div class="em-small em-solo-tag"><i class="fa-solid fa-link-slash"></i> {{localize "encounter-mechanics.Sup.solo"}}</div>{{/if}}
     </div>
     <div class="em-foe-ctl">
       <div class="em-qty">
@@ -22,6 +23,7 @@
       <button type="button" class="em-btn em-replace" data-action="foeReplace" data-tooltip="{{localize 'encounter-mechanics.Battle.Replace'}}"><i class="fa-solid fa-rotate"></i> <span>{{localize "encounter-mechanics.Battle.Replace"}}</span></button>
       <span class="em-grow"></span>
       <a class="em-icon em-pin {{#if locked}}on{{/if}}" data-action="foeLock" data-tooltip="{{localize 'encounter-mechanics.Battle.Lock'}}"><i class="fa-solid fa-thumbtack"></i></a>
+      <a class="em-icon em-solo {{#if solo}}on{{/if}}" data-action="foeSolo" data-tooltip="{{localize 'encounter-mechanics.Battle.Solo'}}"><i class="fa-solid fa-link-slash"></i></a>
       <a class="em-icon" data-action="swapSide" data-tooltip="{{localize 'encounter-mechanics.Battle.Swap'}}"><i class="fa-solid fa-right-left"></i></a>
       <a class="em-icon" data-action="ban" data-tooltip="{{localize 'encounter-mechanics.Pick.Ban'}}"><i class="fa-solid fa-ban"></i></a>
       <a class="em-icon" data-action="foeRemove" data-tooltip="{{localize 'encounter-mechanics.Battle.Remove'}}"><i class="fa-solid fa-xmark"></i></a>
@@ -77,7 +79,7 @@
       </div>
     </header>
 
-    <div class="em-arena">
+    <div class="em-arena {{#if duel}}duel{{/if}}">
       <div class="em-col em-party" data-drop="party">
         {{#if hasParty}}
         <div class="em-pcs">
@@ -104,27 +106,48 @@
         {{else}}
         <div class="em-dropzone em-tall"><i class="fa-solid fa-plus"></i> {{localize "encounter-mechanics.Battle.DropParty"}}</div>
         {{/if}}
-        {{#if hasAllies}}
-        <div class="em-subhead"><span>{{localize "encounter-mechanics.Battle.ForParty"}}</span></div>
-        <div class="em-foes" data-mode="row">{{#each allies}}{{> foe}}{{/each}}</div>
-        {{#if reliefText}}<div class="em-small em-muted em-relief"><i class="fa-solid fa-shield-halved"></i> {{reliefText}}</div>{{/if}}
-        {{/if}}
       </div>
 
-      <div class="em-seam"><b class="em-vs">VS</b></div>
+      <div class="em-seam {{#if duel}}plain{{/if}}"><b class="em-vs">VS</b></div>
 
-      <div class="em-col em-fight" data-drop="foes">
+      <div class="em-col em-fight" data-drop="foe">
+        {{#if duel}}
+        {{!-- VS: два лагеря лицом к лицу; отряд встаёт за любой или ни за кого --}}
+        <div class="em-conflict">
+          {{#each camps}}
+          {{#if @index}}<div class="em-seam"><b class="em-vs">VS</b></div>{{/if}}
+          <section class="em-camp {{#if mine}}mine{{/if}}" data-camp="{{id}}" data-drop="{{id}}">
+            <header class="em-camp-head">
+              <b class="t">{{title}}</b>{{#if xp}}<span class="em-small em-muted">{{xp}}</span>{{/if}}<span class="em-grow"></span>
+              <a class="em-stand {{#if mine}}on{{/if}}" data-action="stand" data-camp="{{id}}" data-tooltip="{{localize 'encounter-mechanics.Battle.StandTip'}}"><i class="fa-solid fa-handshake"></i> {{chip}}</a>
+            </header>
+            {{#if any}}<div class="em-foes" data-mode="tall" data-n="{{size}}">{{#each list}}{{> foe}}{{/each}}</div>{{/if}}
+            <div class="em-dropzone {{#unless any}}em-tall{{/unless}}"><i class="fa-solid fa-plus"></i> {{localize "encounter-mechanics.Battle.DropCamp"}}</div>
+          </section>
+          {{/each}}
+        </div>
+        {{#if reliefText}}<div class="em-small em-muted em-relief"><i class="fa-solid fa-shield-halved"></i> {{reliefText}}</div>{{/if}}
+        {{else}}
         {{#if hasFoes}}<div class="em-foes" data-mode="{{foeMode}}">{{#each foes}}{{> foe}}{{/each}}</div>{{/if}}
         <div class="em-dropzone {{#unless hasFoes}}em-tall{{/unless}}"><i class="fa-solid fa-plus"></i> {{localize "encounter-mechanics.Battle.DropFoe"}}</div>
+        {{/if}}
         {{#if shot}}
         <div class="em-shot {{#if shot.danger}}danger{{/if}}{{#if shot.warn}}warn{{/if}}">
           {{#if shot.danger}}<i class="fa-solid fa-triangle-exclamation"></i>{{else if shot.warn}}<i class="fa-solid fa-users"></i>{{else}}<i class="fa-solid fa-shield"></i>{{/if}}
           <div>
             <b>{{shot.title}}</b>
-            <div class="em-small">{{shot.coverage}} {{localize "encounter-mechanics.Shot.Limits"}}</div>
+            <div class="em-small">{{shot.coverage}} {{shot.limits}}</div>
             {{#each shot.unread}}<div class="em-small em-warn-text"><i class="fa-solid fa-circle-question"></i> {{name}}: {{why}}</div>{{/each}}
           </div>
         </div>
+        {{/if}}
+        {{#if sup}}
+        <a class="em-sup {{#if sup.off}}off{{/if}}" data-action="openTab" data-tab="support" data-tooltip="{{localize 'encounter-mechanics.Sup.Open'}}">
+          <i class="fa-solid fa-hands-holding-circle"></i> <b>{{localize "encounter-mechanics.Sup.Title"}}</b>
+          {{#if sup.off}}<span class="em-small em-muted">{{localize "encounter-mechanics.Sup.Off"}}</span>
+          {{else}}<span class="em-small">{{sup.summary}}</span>{{#if sup.factor}}<b class="em-small em-supk">{{sup.factor}}</b>{{/if}}{{#if sup.skippedN}}<span class="em-small em-warn-text"><i class="fa-solid fa-circle-question"></i> {{sup.skippedN}}</span>{{/if}}{{/if}}
+          <i class="fa-solid fa-arrow-right em-chev"></i>
+        </a>
         {{/if}}
         <div class="em-small em-muted em-hint"><i class="fa-regular fa-lightbulb"></i> {{localize "encounter-mechanics.Battle.Motive"}}</div>
         {{!-- Место под добычу: следующий этап --}}
@@ -193,10 +216,58 @@
     <footer class="em-foot">
       <input id="em-name" type="text" data-field="name" value="{{draft.name}}" placeholder="{{autoName}}">
       <span class="em-grow"></span>
-      {{#if hasFoes}}<button type="button" class="em-btn" data-action="clearFoes">{{localize "encounter-mechanics.Encounter.New"}}</button>{{/if}}
+      {{#if hasAny}}<button type="button" class="em-btn" data-action="clearFoes">{{localize "encounter-mechanics.Encounter.New"}}</button>{{/if}}
       <button type="button" class="em-btn" data-action="create" {{#unless hasFoes}}disabled{{/unless}}>{{#if saved}}{{localize "encounter-mechanics.Encounter.Update"}}{{else}}{{localize "encounter-mechanics.Encounter.Create"}}{{/if}}</button>
       <button type="button" class="em-btn primary" data-action="place" {{#unless hasFoes}}disabled{{/unless}}>{{#if saved}}{{localize "encounter-mechanics.Encounter.UpdatePlace"}}{{else}}{{localize "encounter-mechanics.Encounter.CreatePlace"}}{{/if}}</button>
     </footer>
+  </div>
+  {{/if}}
+
+  {{#if is.support}}
+  {{#*inline "side"}}
+  <section class="em-sup-side {{cls}}" data-sup="{{id}}">
+    <header>
+      <h3>{{title}}</h3>
+      <div class="em-sup-stats">{{#each stats}}<div class="em-stat t-{{tone}}"><b>{{value}}</b><span>{{label}}</span></div>{{/each}}</div>
+    </header>
+    <div class="em-sup-roster">
+      {{#each roster}}<figure class="{{#if ally}}ally{{/if}} {{#if solo}}solo{{/if}}" data-uuid="{{uuid}}" {{#if npc}}data-foe="{{i}}"{{/if}}><img class="em-subject" src="{{img}}" data-alt="{{alt}}" alt="" data-action="openActor" data-tooltip="{{name}}{{#if many}} ×{{qty}}{{/if}}" decoding="async">{{#if npc}}<a class="em-icon em-solo {{#if solo}}on{{/if}}" data-action="foeSolo" data-tooltip="{{localize 'encounter-mechanics.Battle.Solo'}}"><i class="fa-solid fa-link-slash"></i></a>{{/if}}<figcaption>{{name}}{{#if many}} ×{{qty}}{{/if}}{{#if solo}}<br>{{localize "encounter-mechanics.Sup.solo"}}{{/if}}</figcaption></figure>{{/each}}
+    </div>
+    {{#each groups}}
+    <article class="em-sup-who" data-uuid="{{uuid}}">
+      <img class="em-subject" src="{{img}}" data-alt="{{alt}}" alt="" data-action="openActor" decoding="async">
+      <div>
+        <b class="em-name">{{name}}{{#if many}} ×{{qty}}{{/if}}{{#if solo}} <span class="em-small em-solo-tag"><i class="fa-solid fa-link-slash"></i> {{localize "encounter-mechanics.Sup.solo"}}</span>{{/if}}</b>
+        {{#each rows}}<div class="em-small em-sup-row"><b>{{name}}</b> → {{to}} <span class="em-muted">· {{how}}</span></div>{{/each}}
+      </div>
+    </article>
+    {{else}}
+    <div class="em-small em-muted em-sup-none">{{localize "encounter-mechanics.Sup.NoneSide"}}</div>
+    {{/each}}
+  </section>
+  {{/inline}}
+  <div class="em-page em-support">
+    {{#if sup}}
+    <div class="em-row em-sup-top">
+      <label class="em-sup-on"><input id="em-support" type="checkbox" data-field="support" {{#unless sup.off}}checked{{/unless}}> {{localize "encounter-mechanics.Sup.On"}}</label>
+      <span class="em-small em-muted em-grow">{{#if sup.off}}{{localize "encounter-mechanics.Sup.Off"}}{{else if sup.unread}}{{localize "encounter-mechanics.Sup.Unread"}}{{else}}{{localize "encounter-mechanics.Sup.Assume"}}{{#if sup.feud}} {{localize "encounter-mechanics.Sup.Feud"}}{{/if}}{{/if}}</span>
+    </div>
+    {{#if sup.sides}}
+    <div class="em-sup-sides">
+      {{#with sup.sides.[0]}}{{> side}}{{/with}}
+      <div class="em-seam em-sup-seam"><b class="em-vs t-{{sup.factorTone}}" data-tooltip="{{localize 'encounter-mechanics.Sup.FactorTip'}}">×{{sup.factor}}</b><span class="em-small em-muted">{{localize "encounter-mechanics.Sup.l_factor"}}</span></div>
+      {{#with sup.sides.[1]}}{{> side}}{{/with}}
+    </div>
+    {{#if sup.skippedN}}
+    <section class="em-sup-skip" data-sup="skipped">
+      <h4><i class="fa-solid fa-circle-question"></i> {{localize "encounter-mechanics.Sup.Skipped"}} · {{sup.skippedN}}</h4>
+      {{#each sup.skipped}}<div class="em-small"><b>{{why}}</b> <span class="em-muted">— {{list}}</span></div>{{/each}}
+    </section>
+    {{/if}}
+    {{/if}}
+    {{else}}
+    <div class="em-empty em-muted">{{localize "encounter-mechanics.Sup.Empty"}}</div>
+    {{/if}}
   </div>
   {{/if}}
 
@@ -265,6 +336,7 @@
         <h4>{{localize "encounter-mechanics.Tuning.Other"}}</h4>
         <label class="em-line"><span>{{localize "encounter-mechanics.Tuning.Minor"}}</span><input id="em-minor" type="number" min="0" max="100" value="{{minor}}" data-field="t.minorResource"></label>
         <label class="em-line"><span>{{localize "encounter-mechanics.Tuning.Ally"}}</span><input id="em-ally" type="number" min="0" max="100" value="{{ally}}" data-field="t.allyRelief"></label>
+        <label class="em-line"><span>{{localize "encounter-mechanics.Tuning.Support"}}</span><input id="em-supw" type="number" min="0" max="100" value="{{support}}" data-field="t.supportWeight"></label>
         <label class="em-line"><span>{{localize "encounter-mechanics.Tuning.Exhaustion"}}</span><input id="em-exh" type="number" min="0" max="100" value="{{exhaustion}}" data-field="t.exhaustionStep"></label>
         <h4>{{localize "encounter-mechanics.Tuning.Conditions"}}</h4>
         <div class="em-cond">{{#each conditions}}<label class="em-line"><span>{{label}}</span><input id="em-{{name}}" type="number" min="0" max="100" value="{{v}}" data-field="t.{{name}}"></label>{{/each}}</div>

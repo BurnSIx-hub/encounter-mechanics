@@ -5,7 +5,9 @@ import { mergeTuning } from "./core/defaults.mjs";
 
 export const DEFAULT_DRAFT = {
   rules: "2024", party: [], foes: [], name: "", encounter: "",
-  target: { 2024: "moderate", 2014: "medium" }, basis: "now", composition: "bossMinions", safeFirst: true, vs: false, allyFrom: "all"
+  target: { 2024: "moderate", 2014: "medium" }, basis: "now", composition: "bossMinions", safeFirst: true, vs: false, allyFrom: "all", support: true,
+  // За кого отряд в VS: "ally" — за «Других», "foe" — за «Одних», "none" — ни за кого
+  stand: "ally"
 };
 export const DEFAULT_FILTERS = {
   types: [], sizes: [], habitats: [], anyHabitat: true, rules: [], books: [], crMin: null, crMax: null, prefer: "2024", skipGood: true, blacklist: []

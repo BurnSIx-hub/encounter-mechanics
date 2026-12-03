@@ -181,8 +181,6 @@
 .em-pc:hover .em-pc-x, .em-pc-x:focus-visible { opacity: 1; }
 
 /* Существа: одно — крупно, два-три — средне, больше — строками */
-.em-subhead { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--em-ally); text-transform: uppercase; letter-spacing: 0.09em; margin-top: 2px; }
-.em-subhead::after { content: ""; flex: 1; height: 1px; background: var(--em-line); }
 .em-foes { display: flex; flex-direction: column; gap: 10px; }
 .em-foe { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; grid-template-areas: "art body ctl"; align-items: center; gap: 4px 12px; padding: 8px 10px 8px 4px; border-radius: 12px; background: var(--em-card); border: 1px solid var(--em-line); }
 .em-foe .em-subject { grid-area: art; width: 100%; height: 54px; }
@@ -194,6 +192,9 @@
 .em-atk { color: #c5c8cf; }
 .em-pin { opacity: 0.45; }
 .em-pin.on { opacity: 1; color: var(--em-ember); }
+.em-solo { opacity: 0.45; }
+.em-solo.on { opacity: 1; color: var(--em-mid); }
+.em-solo-tag { color: var(--em-mid); font-weight: 400; white-space: nowrap; }
 .em-qty { display: flex; align-items: center; flex: none; border: 1px solid var(--em-line2); border-radius: 8px; background: var(--em-sunk); }
 .em-root .em-qty button { min-height: 28px; padding: 0 9px; border: 0; background: none; font-size: 16px; color: var(--em-muted); }
 .em-root .em-qty input { width: 34px; text-align: center; padding: 0; height: 28px; border: 0; background: none; font-weight: 700; color: var(--em-bright); appearance: textfield; }
@@ -211,6 +212,36 @@
 .em-foes[data-mode="big"] .em-foe-body > div { white-space: normal; font-size: 13.5px; margin-top: 3px; }
 .em-foes[data-mode="big"] .em-foe-ctl { align-self: end; }
 
+/* VS: два лагеря лицом к лицу. Отряд встаёт за любой из них или ни за кого */
+.em-arena.duel { grid-template-columns: minmax(0, 0.86fr) 40px minmax(0, 1.14fr); }
+.em-seam.plain .em-vs { display: none; }
+.em-arena.duel .em-pcs { gap: 8px; }
+.em-arena.duel .em-pc { grid-template-columns: 86px minmax(0, 1fr); gap: 8px; padding: 8px 12px 8px 4px; }
+.em-arena.duel .em-pc .em-subject { height: 96px; }
+.em-arena.duel .em-cap { font-size: 11.5px; }
+.em-conflict { display: grid; grid-template-columns: minmax(0, 1fr) 50px minmax(0, 1fr); }
+.em-camp { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 10px; border-radius: 14px; border: 1px solid rgba(232, 105, 44, 0.4); background: rgba(255, 255, 255, 0.02); }
+.em-camp.mine { border-color: rgba(98, 174, 224, 0.5); box-shadow: 0 0 22px rgba(98, 174, 224, 0.12); }
+.em-camp.em-over { border-radius: 14px; box-shadow: inset 0 0 0 2px var(--em-ember); }
+.em-camp-head { display: flex; align-items: baseline; gap: 4px 10px; flex-wrap: wrap; min-height: 30px; }
+.em-camp-head b.t { font: 700 17px/1.1 var(--em-slab); color: var(--em-bright); }
+.em-camp-head .em-small { white-space: nowrap; }
+.em-stand { display: inline-flex; align-items: center; align-self: center; gap: 6px; height: 28px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--em-line2); color: var(--em-muted); font-size: 12.5px; white-space: nowrap; cursor: pointer; }
+.em-stand:hover { color: var(--em-bright); border-color: rgba(98, 174, 224, 0.6); text-shadow: none; }
+.em-stand.on { border-color: var(--em-ally); color: #bfe2fa; background: rgba(98, 174, 224, 0.14); }
+.em-foe.em-mine { border-color: rgba(98, 174, 224, 0.35); background: linear-gradient(180deg, rgba(98, 174, 224, 0.08), rgba(98, 174, 224, 0.02)); }
+.em-foes[data-mode="tall"] { flex-direction: row; flex-wrap: wrap; gap: 8px; }
+.em-foes[data-mode="tall"] .em-foe { flex: 1 1 150px; min-width: 0; grid-template-columns: minmax(0, 1fr); grid-template-areas: "art" "body" "ctl"; gap: 6px; padding: 8px 8px 10px; text-align: center; }
+.em-foes[data-mode="tall"] .em-subject { height: 118px; }
+.em-foes[data-mode="tall"][data-n="some"] .em-subject { height: 92px; }
+.em-foes[data-mode="tall"][data-n="many"] .em-subject { height: 64px; }
+.em-foes[data-mode="tall"] .em-foe-ctl { flex-wrap: wrap; justify-content: center; }
+.em-foes[data-mode="tall"] .em-replace span, .em-foes[data-mode="tall"] .em-grow, .em-foes[data-mode="tall"] .em-atk { display: none; }
+.em-foes[data-mode="tall"] .em-replace { padding: 3px 9px; }
+.em-foes[data-mode="tall"] .em-icon { padding: 4px; }
+.em-camp .em-dropzone { padding: 6px; font-size: 12px; }
+.em-camp .em-dropzone.em-tall { padding: 46px 10px; }
+
 .em-relief { display: flex; gap: 7px; align-items: baseline; }
 .em-relief i { color: var(--em-ally); }
 .em-shot { display: flex; gap: 10px; border-radius: 12px; padding: 12px 14px; border: 1px solid rgba(108, 189, 105, 0.35); background: rgba(108, 189, 105, 0.07); }
@@ -221,6 +252,56 @@
 .em-shot.warn { border-color: rgba(220, 179, 90, 0.45); background: rgba(220, 179, 90, 0.08); }
 .em-shot.warn > i { color: #dcb35a; }
 .em-hint { display: flex; gap: 7px; align-items: baseline; }
+
+/* Содействие на вкладке «Бой»: строка-итог, по щелчку — своя вкладка */
+.em-sup { display: flex; align-items: baseline; gap: 4px 10px; flex-wrap: wrap; padding: 10px 14px; border-radius: 12px; border: 1px solid rgba(98, 174, 224, 0.3); background: rgba(98, 174, 224, 0.05); color: var(--em-text); cursor: pointer; }
+.em-sup:hover { border-color: rgba(98, 174, 224, 0.6); text-shadow: none; }
+.em-sup.off { border-color: var(--em-line); background: none; }
+.em-sup > i:first-child { color: var(--em-ally); }
+.em-sup b { color: var(--em-bright); font-size: 14.5px; }
+.em-sup .em-supk { color: #ffb78f; font-size: 13px; }
+.em-sup .em-chev { margin-left: auto; font-size: 11px; color: var(--em-muted); }
+
+/* Вкладка «Содействие»: отряд слева, враги справа, между ними — во сколько раз меняется опыт врагов */
+.em-support { gap: 14px; padding: 14px 24px 18px; container-type: inline-size; }
+.em-sup-top { gap: 14px; align-items: baseline; }
+.em-sup-on { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; white-space: nowrap; color: var(--em-bright); }
+.em-root .em-sup-on input { margin: 0; }
+.em-sup-sides { display: grid; grid-template-columns: minmax(0, 1fr) 96px minmax(0, 1fr); align-items: start; }
+.em-sup-side { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.em-sup-side > header { display: flex; align-items: flex-end; gap: 10px 22px; flex-wrap: wrap; }
+.em-root .em-sup-side h3 { font: 700 22px/1 var(--em-slab); margin-right: auto; }
+.em-sup-stats { display: flex; gap: 20px; }
+.em-stat { display: flex; flex-direction: column; gap: 3px; }
+.em-stat b { font: 700 24px/1 var(--em-cond); color: var(--em-bright); }
+.em-stat span { font-size: 12px; color: var(--em-muted); }
+.em-stat.t-good b { color: var(--em-good); } .em-stat.t-bad b { color: var(--em-bad); } .em-stat.t-flat b { color: var(--em-muted); }
+.em-sup-roster { display: flex; flex-wrap: wrap; gap: 6px 8px; padding: 8px 10px; border-radius: 12px; background: var(--em-sunk); border: 1px solid var(--em-line); }
+.em-sup-roster figure { position: relative; margin: 0; width: 96px; text-align: center; }
+.em-sup-roster .em-solo { position: absolute; top: 0; right: 4px; padding: 3px 5px; font-size: 11px; border-radius: 50%; background: rgba(0, 0, 0, 0.6); opacity: 0; }
+.em-sup-roster figure:hover .em-solo, .em-sup-roster .em-solo.on, .em-sup-roster .em-solo:focus-visible { opacity: 1; }
+.em-sup-roster figure.solo figcaption { color: var(--em-mid); }
+.em-sup-roster .em-subject { width: 96px; height: 68px; }
+.em-sup-roster figcaption { font-size: 11.5px; line-height: 1.25; color: var(--em-muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.em-sup-roster figure.ally figcaption { color: var(--em-ally); }
+.em-sup-who { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 12px; align-items: center; padding: 8px 14px 8px 6px; border-radius: 12px; background: var(--em-card); border: 1px solid var(--em-line); }
+.em-sup-side.l .em-sup-who { border-color: rgba(98, 174, 224, 0.28); }
+.em-sup-side.r .em-sup-who { border-color: rgba(232, 105, 44, 0.3); }
+.em-sup-who .em-subject { width: 100%; height: 64px; }
+.em-sup-who .em-name { display: block; margin-bottom: 2px; }
+.em-sup-row { line-height: 1.5; }
+.em-sup-row b { color: var(--em-bright); font-weight: 600; }
+.em-sup-none { padding: 4px 2px; }
+.em-sup-seam { align-self: stretch; min-height: 150px; padding-top: 44px; }
+.em-sup-seam .em-vs { width: 68px; height: 68px; font-size: 17px; }
+.em-sup-seam .em-vs.t-good { color: var(--em-good); border-color: var(--em-good); background: rgba(108, 189, 105, 0.1); box-shadow: 0 0 24px rgba(108, 189, 105, 0.25); }
+.em-sup-seam .em-vs.t-flat { color: var(--em-muted); border-color: var(--em-line2); background: none; box-shadow: none; }
+.em-sup-seam > span { text-align: center; line-height: 1.2; margin-bottom: 10px; }
+.em-sup-seam::before { display: none; }
+.em-sup-skip { display: flex; flex-direction: column; gap: 4px; padding-top: 12px; border-top: 1px solid var(--em-line); }
+.em-root .em-sup-skip h4 { font-size: 13px; color: var(--em-mid); margin-bottom: 2px; }
+.em-sup-skip .em-small { line-height: 1.5; }
+.em-sup-skip .em-small b { color: var(--em-bright); font-weight: 600; }
 .em-loot:empty { display: none; }
 
 /* Полка подбора */
@@ -283,9 +364,16 @@ details.em-pill { display: inline-block; line-height: 28px; }
 @container (max-width: 1180px) {
   .em-zones span:not(.cur) { visibility: hidden; }
   .em-pcs { grid-template-columns: minmax(0, 1fr); }
+  .em-sup-sides { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .em-sup-seam { flex-direction: row; min-height: 0; gap: 10px; padding-top: 0; }
+  .em-sup-seam::after { display: none; }
   .em-band { grid-template-columns: 1fr minmax(260px, 420px) 1fr; gap: 14px; padding: 10px 14px; }
   .em-verdict { font-size: 30px; }
   .em-arena { grid-template-columns: minmax(0, 1fr) 40px minmax(0, 1fr); padding: 12px 8px 10px 14px; }
+  .em-arena.duel { grid-template-columns: minmax(0, 0.8fr) 24px minmax(0, 1.2fr); }
+  .em-conflict { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .em-conflict > .em-seam::before, .em-conflict > .em-seam::after { display: none; }
+  .em-conflict > .em-seam .em-vs { width: 36px; height: 36px; font-size: 14px; margin: 2px 0; }
   .em-shelf { grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 10px 14px 12px; }
   .em-foot { padding: 8px 14px; }
   .em-foes[data-mode="big"] .em-foe { grid-template-columns: 120px minmax(0, 1fr); }

@@ -70,13 +70,20 @@ export function snapshotPC(actor) {
     exhaustion: Number(s.attributes?.exhaustion) || 0,
     statuses: Array.from(actor.statuses ?? []),
     ac: Number(s.attributes?.ac?.value) || 10,
-    saves, dr: trait("dr"), di: trait("di"), dv: trait("dv")
+    saves, dr: trait("dr"), di: trait("di"), dv: trait("dv"), ...frameOf(actor)
   };
+}
+
+/** Мелочи тела для расчёта содействия: иммунитеты к состояниям, ловкость, надет ли доспех */
+function frameOf(actor) {
+  const s = actor.system;
+  return { ci: Array.from(s.traits?.ci?.value ?? []), dex: Number(s.abilities?.dex?.mod) || 0, armored: !!s.attributes?.ac?.equippedArmor };
 }
 
 /** Для проверки на ваншот временные хиты — тоже хиты */
 export const pcTarget = (pc, full = false) => ({
-  uuid: pc.uuid, name: pc.name, hp: full ? pc.hp.max : pc.hp.value + pc.hp.temp, ac: pc.ac, saves: pc.saves, dr: pc.dr, di: pc.di, dv: pc.dv
+  uuid: pc.uuid, name: pc.name, hp: full ? pc.hp.max : pc.hp.value + pc.hp.temp, ac: pc.ac, saves: pc.saves, dr: pc.dr, di: pc.di, dv: pc.dv,
+  ci: pc.ci ?? [], dex: pc.dex ?? 0, armored: !!pc.armored
 });
 
 /* -------------------------------- Враг -------------------------------- */
@@ -171,17 +178,17 @@ function poolOf(item, activity) {
 }
 
 /** Какими ячейками заклинание можно сотворить: три старших круга, у каждого свой запас */
-function castings(item, actor) {
+function castings(item, actor, now = false) {
   const base = [{ up: 0, slot: null }];
   if (item.type !== "spell" || !(item.system.level > 0) || item.system.linkedActivity) return base;
   if (!CONFIG.DND5E.spellcasting?.[item.system.method]?.slots) return base;
   const slots = Object.entries(actor.system.spells ?? {})
-    .map(([key, s]) => ({ key, level: Number(s?.level ?? key.replace(/\D/g, "")) || 0, n: Number(s?.max) || 0 }))
+    .map(([key, s]) => ({ key, level: Number(s?.level ?? key.replace(/\D/g, "")) || 0, n: Number(now ? s?.value : s?.max) || 0 }))
     .filter((s) => s.n > 0 && s.level >= item.system.level).sort((a, b) => b.level - a.level).slice(0, 3);
   return slots.length ? slots.map((s) => ({ up: s.level - item.system.level, slot: { key: `slot.${s.key}`, n: s.n } })) : base;
 }
 
-function actsOf(item, up = 0, slot = null) {
+function actsOf(item, up = 0, slot = null, now = false) {
   const acts = [];
   let bad = false;
   const list = Array.from(item.system.activities ?? []);
@@ -204,8 +211,10 @@ function actsOf(item, up = 0, slot = null) {
     if (!damage.length) continue;
     // «Сон» и «Цветные брызги»: бросок без вида урона — не урон
     if (item.type === "spell" && a.type === "damage" && damage.every((d) => !d.types.length)) continue;
-    const act = { kind: a.type, damage, timing, rider, cost: Number(a.activation?.value) || 1, pool: slot ?? poolOf(item, a) };
+    const uses = slot ? null : usesOf(item, a);
+    const act = { kind: a.type, damage, timing, rider, cost: Number(a.activation?.value) || 1, pool: slot ?? (uses ? { key: uses.key, n: now ? uses.now : uses.n } : null) };
     if (count > 1) act.times = count;
+    if (item.type === "spell") act.spell = true;
     if (a.type === "attack") {
       let toHit = null;
       try {
@@ -214,6 +223,9 @@ function actsOf(item, up = 0, slot = null) {
       } catch { /* помечаем ниже */ }
       if (!toHit) { bad = true; continue; }
       act.toHit = toHit.flat + toHit.dice;
+      // Вид атаки: по нему ложатся бонусы «к рукопашным атакам оружием» и преимущество по лежачему
+      act.at = a.actionType;
+      act.melee = a.attack?.type?.value !== "ranged";
     }
     if (a.type === "save") {
       act.dc = Number(a.save?.dc?.value) || 0;
@@ -227,17 +239,26 @@ function actsOf(item, up = 0, slot = null) {
 }
 
 /** Снимок врага и список того, что посчитать не удалось */
-export async function snapshotEnemy(actor) {
+export async function snapshotEnemy(actor, { pc = false, now = false } = {}) {
   const notes = new Set();
   const items = [];
   const refs = [];
+  const support = [];
   let multiItem = null;
   const linked = await linkedSpells(actor);
   if (linked.lost) notes.add("spells");
   for (const item of [...actor.items, ...linked.out]) {
     if (isMultiattack(item)) { multiItem ??= item; continue; }
     if (!item.system?.activities) continue;
-    const [top, ...lower] = castings(item, actor).map((c) => actsOf(item, c.up, c.slot));
+    // У персонажа в счёт идут подготовленные заклинания и надетое оружие
+    if (pc && item.type === "spell" && item.system.level > 0 && item.system.canPrepare && !item.system.prepared) continue;
+    try {
+      support.push(...supportOf(item, actor));
+    } catch (err) {
+      console.warn("encounter-mechanics | умение не разобрано", item.name, err);
+    }
+    if (pc && (item.type === "consumable" || (item.type === "weapon" && item.system.equipped === false))) continue;
+    const [top, ...lower] = castings(item, actor, now).map((c) => actsOf(item, c.up, c.slot, now));
     const { acts } = top;
     if (top.bad) notes.add("formula");
     const attacks = Array.from(item.system.activities).filter((a) => a.type === "attack");
@@ -248,7 +269,7 @@ export async function snapshotEnemy(actor) {
       });
     }
     // Одно умение может работать и действием, и легендарным: делим по времени
-    for (const list of [acts, ...lower.map((l) => l.acts)]) for (const x of splitByTiming(list)) items.push({ id: item.id, name: item.name, ...x });
+    for (const list of [acts, ...lower.map((l) => l.acts)]) for (const x of splitByTiming(list)) items.push({ id: item.id, name: item.name, weapon: item.type === "weapon", ...x });
   }
 
   // Мультиатака ссылается на предметы; у части атак действие не проставлено
@@ -272,7 +293,7 @@ export async function snapshotEnemy(actor) {
   if (legendary && !items.some((i) => i.timing === "legendary")) notes.add("legendary");
   if (!items.some((i) => i.timing === "action")) notes.add("noDamage");
   if (linked.out.length || actor.items.some((i) => i.type === "spell")) notes.add("spellList");
-  return { uuid: actor.uuid, name: actor.name, items: ordered, multi, legendary, notes: [...notes], body: bodyOf(actor) };
+  return { uuid: actor.uuid, name: actor.name, items: ordered, multi, legendary, notes: [...notes], body: bodyOf(actor), ...helperOf(actor, support) };
 }
 
 /** Цель для чужих ударов: хиты, КД, спасброски, сопротивления */
@@ -285,7 +306,7 @@ function bodyOf(actor) {
   const trait = (t) => Array.from(s.traits?.[t]?.value ?? []);
   return {
     hp: max, hpNow: Math.max(0, Number(hp.value ?? max) || 0) + (Number(hp.temp) || 0),
-    ac: Number(s.attributes?.ac?.value) || 10, saves, dr: trait("dr"), di: trait("di"), dv: trait("dv")
+    ac: Number(s.attributes?.ac?.value) || 10, saves, dr: trait("dr"), di: trait("di"), dv: trait("dv"), ...frameOf(actor)
   };
 }
 
@@ -320,4 +341,233 @@ export function entryFromActor(actor) {
     cr, xp: cr === null ? 0 : xpForCr(cr, CONFIG.DND5E.CR_EXP_LEVELS), type: s.details?.type?.value ?? "", size: s.traits?.size ?? "",
     alignment: s.details?.alignment ?? "", good: isGood(s.details?.alignment)
   };
+}
+
+/* ---------------------------- Содействие с листа ---------------------------- */
+
+const DURATION_ROUNDS = { inst: 0, turn: 1, round: 1, minute: 10, hour: 600, day: 14400, month: Infinity, year: Infinity, perm: Infinity, spec: Infinity, disp: Infinity, dstr: Infinity };
+const CHANGE_MODES = { 0: "custom", 1: "multiply", 2: "add", 3: "downgrade", 4: "upgrade", 5: "override" };
+const LONG_CAST = new Set(["minute", "hour", "day"]);
+const clean = (name) => splitName(name).name;
+
+function roundsOf(duration) {
+  if (!duration) return 0;
+  if (Number(duration.rounds) > 0) return Number(duration.rounds);
+  if (Number(duration.seconds) > 0) return Math.max(1, Math.round(Number(duration.seconds) / 6));
+  const n = DURATION_ROUNDS[duration.units ?? ""];
+  if (n === undefined || n === 0) return 0;
+  return Number.isFinite(n) ? n * (Number(duration.value) || 1) : n;
+}
+
+/** Сколько осталось применений: {key, n — всего, now — сейчас} */
+function usesOf(item, activity) {
+  const pool = poolOf(item, activity);
+  if (!pool) return null;
+  const linked = item.type === "spell" ? item.system.linkedActivity : null;
+  const src = linked ?? activity;
+  const owner = linked?.item ?? item;
+  let now = pool.n;
+  for (const t of src.consumption?.targets ?? []) {
+    if (t.type === "activityUses" && Number(src.uses?.max)) now = Number(src.uses.max) - (Number(src.uses.spent) || 0);
+    else if (t.type === "itemUses") {
+      const from = t.target ? owner.actor?.items.get(t.target) : owner;
+      const u = from?.system.uses;
+      if (Number(u?.max)) {
+        const stock = from.type === "consumable" ? Math.max(0, (Number(from.system.quantity) || 1) - 1) * Number(u.max) : 0;
+        now = Number(u.max) - (Number(u.spent) || 0) + stock;
+        pool.n = Number(u.max) + stock;
+      }
+    }
+  }
+  return { ...pool, now: Math.max(0, now) };
+}
+
+function changesOf(effect, rollData) {
+  const out = [];
+  for (const c of effect.system?.changes ?? effect.changes ?? []) {
+    const raw = typeof c.value === "string" ? c.value : JSON.stringify(c.value ?? "");
+    const row = { key: c.key, type: c.type ?? CHANGE_MODES[c.mode] ?? "add", raw: raw.slice(0, 200) };
+    const key = String(c.key ?? "");
+    if (/damage\.parts$/.test(key)) {
+      // Зачарование: [[формула, вид урона], …]
+      try {
+        row.parts = JSON.parse(raw).map(([f, t]) => ({ ...(resolveFormula([f], rollData) ?? { dice: 0, flat: 0 }), types: t ? [t] : [] })).filter((p) => p.dice + p.flat > 0);
+      } catch { /* останется неразобранным */ }
+    } else if (/^-?\d+(\.\d+)?$/.test(raw.trim())) {
+      row.avg = Number(raw); row.dice = 0; row.flat = row.avg;
+    } else if (/[\dd@]/.test(raw) && !/^[\[{"]/.test(raw.trim()) && !/[=;]/.test(raw)) {
+      const sign = /^\s*-/.test(raw) ? -1 : 1;
+      const v = resolveFormula([raw.replace(/^\s*[+-]\s*/, "")], rollData);
+      if (v) { row.dice = v.dice * sign; row.flat = v.flat * sign; row.avg = row.dice + row.flat; }
+      const type = /\[([a-z]+)\]/i.exec(raw)?.[1]?.toLowerCase();
+      if (type && CONFIG.DND5E.damageTypes?.[type]) row.dtype = type;
+    }
+    out.push(row);
+  }
+  return out;
+}
+
+/** Аура модуля Aura Effects: кому (свои, чужие), радиус, действует ли на носителя */
+export function auraOf(effect) {
+  const s = effect?.system;
+  if (effect?.type !== "auraeffects.aura" || !s) return null;
+  return { disp: Number(s.disposition) || 0, self: !!s.applyToSelf, size: Number(String(s.distanceFormula ?? "").replace(/[^\d.]/g, "")) || 0 };
+}
+
+/** Первое число «+2 к КД» из описания: парирование и ему подобные */
+function plusOf(item) {
+  const text = String(item.system.description?.value ?? "").replace(/<[^>]+>/g, " ");
+  const m = /(?:добавля\S+|прибавля\S+|adds?)\s+(\d+)\s|\+\s?(\d+)\s*(?:к\s|to\s)/i.exec(text);
+  return m ? Number(m[1] ?? m[2]) : 0;
+}
+
+/** Умения, которыми существо помогает своим или мешает чужим: баффы, лечение, помехи, реакции */
+function supportOf(item, actor) {
+  const out = [];
+  if (!item.system?.activities) return out;
+  const name = clean(item.name);
+  const en = splitName(item.name).en;
+  const strike = Array.from(item.system.activities).find((a) => a.type === "attack");
+  // «Божественная помощь» творит заклинание бонусным действием: время лежит в зачаровании самого заклинания
+  let recast = null;
+  for (const e of item.effects ?? []) for (const c of e.system?.changes ?? e.changes ?? []) {
+    if (!/(^|\.)activation$/.test(c.key ?? "")) continue;
+    try { recast = (typeof c.value === "string" ? JSON.parse(c.value) : c.value)?.type ?? recast; } catch { /* оставляем как есть */ }
+  }
+  for (const a of item.system.activities) {
+    if (a.type === "cast" || a.type === "check" || a.type === "forward" || a.type === "order" || a.type === "teleport") continue;
+    const base = {
+      id: `${item.id}.${a.id}`, item: item.id, name, en, ident: item.system.identifier ?? item.identifier ?? "", kind: item.type, act: a.type,
+      level: item.type === "spell" ? Number(item.system.level) || 0 : null
+    };
+    if (a.type === "summon" || a.type === "transform") { out.push({ ...base, effects: [] }); continue; }
+    const refs = Array.from(a.applicableEffects ?? a.effects ?? []);
+    let rollData = null;
+    const effects = [];
+    for (const ref of refs) {
+      const e = ref.effect ?? item.effects?.get?.(ref._id);
+      if (!e || (e.type === "enchantment" && a.type !== "enchant")) continue;
+      rollData ??= a.getRollData?.() ?? {};
+      effects.push({ name: clean(e.name ?? ""), onSave: !!ref.onSave, statuses: Array.from(e.statuses ?? []), changes: changesOf(e, rollData), rounds: roundsOf(e.duration), aura: auraOf(e) });
+    }
+    let heal = null;
+    if (a.type === "heal") {
+      const { list } = damageOf(a);
+      const avg = list.reduce((n, d) => n + d.dice + d.flat, 0);
+      const types = new Set([...(a.healing?.types ?? []), ...list.flatMap((d) => d.types)]);
+      if (avg > 0) heal = { avg, temp: types.has("temphp") };
+    }
+    const reaction = a.activation?.type === "reaction";
+    if (!effects.length && !heal && !(reaction && a.type === "utility")) continue;
+    const act = recast && item.type === "spell" && a.activation?.type === "action" ? recast : (a.activation?.type ?? "");
+    const tpl = a.target?.template?.type ? { type: a.target.template.type, size: Number(a.target.template.size) || 0 } : null;
+    let type = a.target?.affects?.type ?? "";
+    if (!type && !tpl && a.range?.units === "self") type = "self";
+    const opt = {
+      ...base, timing: timingOf(act), when: act, cast: LONG_CAST.has(act) ? "long" : "", conc: !!a.duration?.concentration, rounds: roundsOf(a.duration),
+      target: { type, count: Number(a.target?.affects?.count) || 0, area: tpl },
+      pool: usesOf(item, a), slot: item.type === "spell" && item.system.level > 0 && !item.system.linkedActivity && CONFIG.DND5E.spellcasting?.[item.system.method]?.slots ? Number(item.system.level) : 0,
+      dc: 0, ability: "", attack: null, dmg: false, heal, effects, n: plusOf(item)
+    };
+    if (a.type === "save") {
+      opt.dc = Number(a.save?.dc?.value) || 0;
+      opt.ability = Array.from(a.save?.ability ?? [])[0] ?? "dex";
+      if (!opt.dc) continue;
+    }
+    if (a.type === "attack") {
+      try {
+        const { parts, data } = a.getAttackData();
+        const toHit = resolveFormula(parts, data);
+        if (toHit) opt.attack = toHit.flat + toHit.dice;
+      } catch { /* без шанса попадания помеху не посчитать */ }
+      if (opt.attack === null) continue;
+    }
+    if (["attack", "save", "damage"].includes(a.type)) opt.dmg = (a.damage?.parts?.length ?? 0) > 0 || !!a.damage?.includeBase;
+    // Спасбросок при том же ударе (паралич от когтей): ложится, если удар попал
+    if (strike && a.type !== "attack" && (opt.timing === "other" || item.type === "weapon")) {
+      try {
+        const { parts, data } = strike.getAttackData();
+        const toHit = resolveFormula(parts, data);
+        if (toHit) { opt.attack = toHit.flat + toHit.dice; opt.dmg = true; opt.timing = timingOf(strike.activation?.type ?? ""); }
+      } catch { /* останется отдельным умением */ }
+    }
+    out.push(opt);
+  }
+  // Постоянная аура предмета: пока он надет, действует на своих (или чужих) вокруг
+  if (item.system.equipped !== false) {
+    for (const e of item.effects ?? []) {
+      const aura = auraOf(e);
+      if (!aura || !e.transfer || e.disabled) continue;
+      out.push({
+        id: `${item.id}.aura.${e.id}`, item: item.id, name: clean(e.name ?? item.name), en, ident: "", kind: item.type, act: "aura", level: null, timing: "passive", when: "aura", cast: "",
+        conc: false, rounds: Infinity, target: { type: aura.disp < 0 ? "enemy" : "ally", count: 0, area: { type: "radius", size: aura.size } }, pool: null, slot: 0,
+        dc: 0, ability: "", attack: null, dmg: false, heal: null, n: 0,
+        effects: [{ name: clean(e.name ?? ""), onSave: false, statuses: Array.from(e.statuses ?? []), changes: changesOf(e, actor.getRollData?.() ?? {}), rounds: Infinity, aura }]
+      });
+    }
+  }
+  return out;
+}
+
+/** Черты: по ним ядро узнаёт то, чего в данных нет («Тактика стаи», «Аура защиты») */
+function traitsOf(actor) {
+  const out = [];
+  const bard = actor.system.scale?.bard?.["bardic-inspiration"] ?? actor.system.scale?.bard?.inspiration;
+  for (const item of actor.items) {
+    if (item.type !== "feat") continue;
+    const u = item.system.uses;
+    const t = { item: item.id, name: clean(item.name), en: splitName(item.name).en, ident: item.system.identifier ?? "", n: plusOf(item) };
+    if (Number(u?.max)) t.uses = { key: `uses.${item.id}`, n: Number(u.max), now: Math.max(0, Number(u.max) - (Number(u.spent) || 0)) };
+    if (/bardic inspiration|вдохновение/i.test(item.name) && bard) t.value = averageFormula(String(bard.formula ?? bard))?.dice ?? 0;
+    out.push(t);
+  }
+  return out;
+}
+
+/** Всё, что нужно расчёту содействия, кроме ударов и тела */
+function helperOf(actor, support) {
+  const s = actor.system;
+  const slots = {}, slotsNow = {};
+  for (const [key, slot] of Object.entries(s.spells ?? {})) {
+    const level = Number(slot?.level ?? key.replace(/\D/g, "")) || 0;
+    if (!(Number(slot?.max) > 0) || !level) continue;
+    slots[level] = (slots[level] ?? 0) + Number(slot.max);
+    slotsNow[level] = (slotsNow[level] ?? 0) + (Number(slot.value) || 0);
+  }
+  const abil = {};
+  for (const [id, a] of Object.entries(s.abilities ?? {})) abil[id] = Number(a.mod) || 0;
+  return {
+    support, traits: traitsOf(actor), slots, slotsNow, abil, prof: Number(s.attributes?.prof) || 2, type: s.details?.type?.value ?? (actor.type === "character" ? "humanoid" : ""),
+    has: Array.from(actor.appliedEffects ?? actor.effects ?? []).filter((e) => !e.disabled).map((e) => clean(e.name ?? ""))
+  };
+}
+
+/* ------------------------------ Удары персонажа ------------------------------ */
+
+const EXTRA_ATTACK = [
+  [/three-extra-attacks|three extra attacks|три дополнительны/i, 4],
+  [/two-extra-attacks|two extra attacks|две дополнительны/i, 3],
+  [/^extra-attack$|extra attack|дополнительная атака/i, 2]
+];
+const SNEAK = /^sneak-attack$|sneak attack|скрытая атака/i;
+
+/**
+ * Персонаж как боец: те же удары, что считаются у врагов, но только надетое оружие и подготовленные заклинания.
+ * now — ячейки и применения берутся текущие, а не полные.
+ */
+export async function snapshotFighter(actor, { now = false } = {}) {
+  const snap = await snapshotEnemy(actor, { pc: true, now });
+  let attacks = 1;
+  for (const item of actor.items) {
+    if (item.type !== "feat") continue;
+    const tag = `${item.system.identifier ?? ""} ${item.name}`;
+    for (const [re, n] of EXTRA_ATTACK) if (re.test(tag)) attacks = Math.max(attacks, n);
+    if (SNEAK.test(item.system.identifier ?? "") || SNEAK.test(item.name)) {
+      const acts = actsOf(item).acts.filter((a) => a.damage.length);
+      if (acts.length) snap.once = [{ damage: acts[0].damage }];
+    }
+  }
+  const weapons = snap.items.filter((i) => i.weapon && i.timing === "action").map((i) => i.id);
+  if (attacks > 1 && weapons.length) snap.multi = { routines: [[{ count: attacks, items: [...new Set(weapons)], any: true }]], text: `${attacks} ×` };
+  return snap;
 }

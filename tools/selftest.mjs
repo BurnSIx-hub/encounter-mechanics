@@ -2,7 +2,9 @@
 import { partyThresholds, rate, xpForCr, multiplier2014, targetWindow, BUDGET_2024, TARGETS } from "../scripts/core/difficulty.mjs";
 import { readiness, partyReadiness, blendWeights } from "../scripts/core/readiness.mjs";
 import { mergeTuning, CLASS_WEIGHTS, CLASS_DIE, DIE_WEIGHTS, PROGRESSION_WEIGHTS } from "../scripts/core/defaults.mjs";
-import { averageFormula, parseMultiattack, hitChance, saveChance, activityDamage, itemDamage, enemyRound, oneShotCheck, projectileCount, enemySustained, allyShare } from "../scripts/core/damage.mjs";
+import { averageFormula, parseMultiattack, hitChance, saveChance, failChance, activityDamage, itemDamage, enemyRound, oneShotCheck, projectileCount, enemySustained, allyShare, feudShare } from "../scripts/core/damage.mjs";
+import { planSupport, readEffect } from "../scripts/core/support.mjs";
+import { campOf, standOf, isHostile, uniqueKeys, packSides, unpackSides } from "../scripts/core/sides.mjs";
 import { dedupeKey, splitName, isGood, isProper } from "../scripts/core/names.mjs";
 import { dedupe, filterEntries, resolveKeys } from "../scripts/core/library.mjs";
 import { buildVariants, buildVsVariants, replacementFor, COMPOSITIONS } from "../scripts/core/builder.mjs";
@@ -296,6 +298,11 @@ const weak = allyShare([{ qty: 1, enemy: brute }], [{ qty: 1, enemy: { ...brute,
 ok(Math.abs(weak.dealt - 0.15) < 1e-9 && Math.abs(weak.taken - 0.1) < 1e-9, "раненый союзник падает раньше", weak);
 eq(allyShare([{ qty: 1, enemy: brute }], [{ qty: 1, enemy: { ...brute, body: { ...dummy, hpNow: 3 } } }], 4, { full: true }).dealt, 0.3, "«в полной силе» — полные хиты союзника");
 eq(allyShare([{ qty: 1, enemy: brute }], [{ qty: 1, enemy: null }], 4), null, "союзник не разобран — null");
+// Отряд ни за кого: лагеря бьют и отряд из четырёх, и друг друга
+const r4 = (o) => [o.one.dealt, o.one.taken, o.two.dealt, o.two.taken].map((v) => Math.round(v * 1e4) / 1e4);
+eq(r4(feudShare([{ qty: 1, enemy: brute }], [{ qty: 1, enemy: brute }], 4)), [0.06, 0.2, 0.06, 0.2], "драка лагерей: чужой лагерь бьёт сюда одним ударом из пяти и принимает пятую часть ударов");
+eq(r4(feudShare([{ qty: 4, enemy: brute }], [{ qty: 1, enemy: brute }], 4)), [0.0375, 0.2, 0.2, 0.5], "четверо против одного: одиночке достаётся больше");
+eq(feudShare([{ qty: 1, enemy: brute }], [{ qty: 1, enemy: null }], 4), null, "лагерь не разобран — null");
 const lockAlly = { key: "G", name: "Герман", xp: 700, qty: 1, cr: 3, type: "humanoid" };
 ok(buildVsVariants({ pool, allyPool, lockedAllies: [lockAlly], thresholds: th, partySize: 4, target: "moderate", composition: "bossMinions", count: 10, rng }).every((v) => v.foes.some((f) => f.entry.key === "G" && f.side === "ally" && f.locked)), "закреплённый союзник остаётся");
 eq(buildVsVariants({ pool, allyPool: [], thresholds: th, partySize: 4, target: "moderate", composition: "boss", rng }), [], "нет союзников — нет VS");
@@ -311,6 +318,220 @@ const rep = replacementFor({ pool, foes: cur, index: 1, thresholds: th, partySiz
 ok(rep && rep.key !== pool[60].key && rep.xp === pool[60].xp, "замена той же силы", rep);
 const rep2 = replacementFor({ pool, foes: cur, index: 1, thresholds: th, partySize: 4, exclude: pool.filter((e) => e.cr === 4).map((e) => e.key), rng });
 ok(rep2 && rep2.cr !== 4, "исключённых не предлагает", rep2?.cr);
+
+/* --- Содействие: преимущество, помеха, доли --- */
+{
+  const hit10 = (extra = {}, target = {}) => activityDamage({ kind: "attack", toHit: 5, damage: [{ dice: 0, flat: 10, types: [] }], ...extra }, { ac: 16, ...target }).expected;
+  // 21 + 5 − 16 = 10 из 20: попадает в половине случаев
+  is(hit10(), 5, "обычный бросок: 50 %");
+  is(hit10({ adv: 1 }), 7.5, "преимущество: 1 − 0,5² = 75 %");
+  is(hit10({ dis: 1 }), 2.5, "помеха: 0,5² = 25 %");
+  is(hit10({ adv: 1, dis: 1 }), 5, "преимущество и помеха гасят друг друга");
+  is(hit10({}, { grantAdv: 0.5 }), 6.25, "преимущество по цели на половину боя");
+  is(hit10({ melee: false }, { grantAdvMelee: 1, grantDisRanged: 1 }), 2.5, "по лежачему издали — с помехой");
+  is(hit10({}, { grantAdvMelee: 1, grantDisRanged: 1 }), 7.5, "по лежачему в упор — с преимуществом");
+  is(hit10({}, { grantAtk: -2 }), 4, "−2 к броскам по цели");
+  // Паралич: попавший в упор удар — крит. 1к8 (4,5): 0,75 × 4,5 + 0,75 × 4,5
+  is(activityDamage({ kind: "attack", toHit: 5, damage: [{ dice: 4.5, flat: 0, types: [] }] }, { ac: 16, grantAdv: 1, critMelee: 1 }).expected, 6.75, "парализованного в упор бьют критом");
+  is(failChance("wis", 14, { saves: { wis: 2 } }), 0.55, "провал спасброска: Сл 14 против +2");
+  is(failChance("wis", 14, { saves: { wis: 2 }, magicRes: true }, true), 0.3025, "устойчивость к магии: провал 0,55²");
+  is(failChance("wis", 14, { saves: { wis: 2 }, magicRes: true }, false), 0.55, "устойчивость к магии не про удары");
+  is(failChance("dex", 14, { saves: { dex: 2 }, saveAuto: { dex: 1 } }), 1, "парализованный проваливает Ловкость");
+  is(failChance("dex", 14, { saves: { dex: 2 }, saveDis: { dex: 1 } }), 0.7975, "помеха на спасбросок: 1 − 0,45²");
+  is(activityDamage({ kind: "damage", damage: [{ dice: 0, flat: 10, types: ["fire"] }] }, { drW: { fire: 0.5 } }).expected, 7.5, "сопротивление на половину боя");
+  is(activityDamage({ kind: "damage", damage: [{ dice: 0, flat: 10, types: ["fire"] }] }, { dr: ["fire"], drW: { fire: 1 } }).expected, 5, "сопротивление дважды не считается");
+  const sw = { id: "s", name: "Меч", timing: "action", weapon: true, pool: null, acts: [{ kind: "attack", toHit: 5, damage: [{ dice: 0, flat: 10, types: [] }], timing: "action" }] };
+  const man = { items: [sw], multi: null, legendary: 0 };
+  is(enemyRound({ ...man, scale: 0.5 }, { ac: 16 }).expected, 2.5, "полбоя выведен из строя — половина урона");
+  is(enemyRound({ ...man, scale: 0.5 }, { ac: 16 }).full, 10, "«если всё попадёт» от помех не зависит");
+  is(enemyRound({ ...man, once: [{ damage: [{ dice: 0, flat: 7, types: [] }] }] }, { ac: 16 }).expected, 8.5, "скрытая атака: раз в ход, если удар попал");
+  is(enemyRound({ ...man, extra: 1 }, { ac: 16 }).expected, 10, "ускорение: ещё один удар оружием");
+  is(enemySustained({ ...man, extra: 1, scale: 0.5 }, { ac: 16 }, 3), 15, "за три раунда: (5 + 5) × 3 × 0,5");
+  eq(rate([{ xp: 1000, qty: 1 }], [1750, 2625, 3800], "2024", 4, 100, 1.2).value, 1080, "множитель содействия: (1000 − 100) × 1,2");
+}
+
+/* --- Содействие: чтение эффектов --- */
+{
+  const ch = (key, raw, avg, type = "add") => ({ key, raw, avg, type, dice: avg, flat: 0 });
+  const bless = readEffect({ name: "Благословение", statuses: [], changes: [ch("system.bonuses.mwak.attack", "1d4", 2.5), ch("system.bonuses.abilities.save", "1d4", 2.5)] });
+  eq([bless.patch.atk.mwak, bless.patch.save, bless.useful], [2.5, 2.5, true], "благословение: +к4 к атакам и спасброскам");
+  const b6 = readEffect({ name: "Bless", statuses: [], changes: [ch("attack", "1d4", 2.5, "dnd5e.bonus"), ch("system.rolls.ability.save.bonus", "1d4", 2.5)] });
+  eq([b6.patch.atk.rsak, b6.patch.atk.mwak, b6.patch.save], [2.5, 2.5, 2.5], "правило dnd5e 6: бонус к атаке — ко всем видам");
+  const para = readEffect({ name: "Паралич", statuses: ["paralyzed"], changes: [] });
+  eq([para.patch.incap, para.patch.grantAdv, para.patch.critMelee, para.patch.saveAuto.dex], [1, 1, 1, 1], "парализованный");
+  const odd = readEffect({ name: "Странное", statuses: [], changes: [ch("system.traits.dm.amount.fire", "-3", -3), ch("system.attributes.movement.walk", "10", 10)] });
+  eq([odd.useful, odd.unknown], [false, ["traits.dm.amount.fire"]], "непонятный ключ — в список, скорость — мимо");
+  eq(readEffect({ name: "Обворожён", statuses: ["charmed"], changes: [] }).soft, ["charmed"], "состояние без чисел");
+  const pfe = readEffect({ name: "Защита", statuses: [], changes: [ch("flags.midi-qol.grants.disadvantage.attack.all", "['fiend', 'undead']", null)] });
+  eq(pfe.patch.byType, [{ field: "grantDis", types: ["fiend", "undead"] }], "помеха только по видам существ");
+  eq(readEffect({ name: "Каменная кожа", statuses: [], changes: [ch("system.traits.dr.value", "slashing", null)] }).patch.dr, { slashing: 1 }, "сопротивление из эффекта");
+}
+
+/* --- Содействие: кто что применит --- */
+{
+  const sv = (n) => ({ str: n, dex: n, con: n, int: n, wis: n, cha: n });
+  const body = (hp, ac, n = 0) => ({ hp, hpNow: hp, ac, saves: sv(n), dr: [], di: [], dv: [], ci: [] });
+  const hit = (id, toHit, flat) => ({ id, name: id, timing: "action", weapon: true, pool: null, acts: [{ kind: "attack", toHit, damage: [{ dice: 0, flat, types: [] }], timing: "action", at: "mwak" }] });
+  const ch = (key, raw, avg) => ({ key, raw, avg, type: "add", dice: avg, flat: 0 });
+  const unit = (key, hp, ac, o = {}) => ({ key, name: key, qty: 1, hp, body: body(hp, ac, o.save ?? 0), enemy: o.hit ? { items: [o.hit], multi: null, legendary: 0 } : null, support: [], traits: [], slots: {}, ...o });
+  const bless = {
+    id: "b.a", item: "b", name: "Благословение", ident: "bless", kind: "spell", act: "utility", timing: "action", conc: true, rounds: 10, slot: 1,
+    target: { type: "creature", count: 3 }, effects: [{ name: "Благословение", statuses: [], changes: [ch("system.bonuses.mwak.attack", "1d4", 2.5)] }]
+  };
+  const faith = { id: "f.a", item: "f", name: "Щит веры", ident: "shield-of-faith", kind: "spell", act: "utility", timing: "bonus", conc: true, rounds: 100, slot: 1, target: { type: "creature", count: 1 }, effects: [{ name: "Щит веры", statuses: [], changes: [ch("system.attributes.ac.bonus", "2", 2)] }] };
+  const shield = { id: "s.a", item: "s", name: "Щит", ident: "shield", kind: "spell", act: "utility", timing: "reaction", rounds: 1, slot: 1, target: { type: "self" }, effects: [{ name: "Щит", statuses: [], rounds: 1, changes: [ch("system.attributes.ac.bonus", "5", 5)] }] };
+  const hold = { id: "h.a", item: "h", name: "Удержание", ident: "hold-person", kind: "spell", act: "save", timing: "action", conc: true, rounds: 10, slot: 2, dc: 14, ability: "wis", target: { type: "creature", count: 1 }, effects: [{ name: "Парализованный", statuses: ["paralyzed"], changes: [ch("flags.midi-qol.OverTime", "turn=end,saveAbility=wis", null)] }] };
+  const armor = { id: "m.a", item: "m", name: "Магический доспех", ident: "mage-armor", kind: "spell", act: "utility", timing: "action", rounds: 4800, slot: 1, target: { type: "creature", count: 1 }, effects: [{ name: "Магический доспех", statuses: [], changes: [{ key: "system.attributes.ac.calcs", raw: "mage", type: "add" }] }] };
+  const dummy = unit("Чучело", 100, 16);
+
+  // Никто никому не помогает: множитель 1
+  const plain = planSupport({ A: [unit("Воин", 50, 16, { hit: hit("меч", 5, 10) })], B: [dummy] });
+  eq([plain.factor, plain.log.length, plain.skipped.length], [1, 0, 0], "без умений — без поправки");
+
+  // Тактика стаи: 50 % → 75 %, урон врагов в полтора раза
+  const wolf = { ...unit("Волк", 11, 12, { hit: hit("укус", 5, 10) }), qty: 2, traits: [{ item: "pt", name: "Тактика стаи", en: "Pack Tactics" }] };
+  const pack = planSupport({ A: [unit("Воин", 50, 16)], B: [wolf] });
+  is(pack.parts.foeDamage, 1.5, "тактика стаи: урон врагов ×1,5");
+  eq([pack.log[0].name, pack.log[0].how, pack.log[0].times], ["Тактика стаи", "passive", 2], "тактика стаи у обоих волков — одной строкой");
+  is(planSupport({ A: [unit("Воин", 50, 16)], B: [{ ...wolf, qty: 1 }] }).parts.foeDamage, 1, "одинокому волку тактика стаи не помогает");
+  // К первому удару она уже действует: 2 волка × 7,5
+  const first = oneShotCheck([{ name: "Волк", qty: 2, enemy: pack.state("B", "Волк", "w1").enemy }], [{ name: "Воин", ...pack.state("A", "Воин", "w1").body }])[0];
+  is(first.expected, 15, "ваншот видит тактику стаи");
+
+  // Благословение: творится в первом раунде, действует 2,5 раунда из трёх — +2,083 к попаданию
+  const priest = unit("Жрец", 30, 16, { support: [bless, faith], slots: { 1: 2 } });
+  const blessed = planSupport({ A: [unit("Воин", 50, 16, { hit: hit("меч", 5, 10) }), priest], B: [dummy] });
+  is(blessed.parts.partyDamage, 1.2083333, "благословение: урон отряда +20,8 %", 1e-6);
+  ok(blessed.log.some((e) => e.name === "Благословение" && e.conc && e.round === 1), "благословение — действием в первом раунде", blessed.log);
+  ok(!blessed.log.some((e) => e.name === "Щит веры"), "вторая концентрация тому же жрецу не положена");
+  is(planSupport({ A: [unit("Воин", 50, 16, { hit: hit("меч", 5, 10) }), { ...priest, slots: {} }], B: [dummy] }).factor, 1, "нет ячеек — нет благословения");
+  is(planSupport({ A: [unit("Воин", 50, 16, { hit: hit("меч", 5, 10), has: ["Благословение"] }), priest], B: [dummy] }).parts.partyDamage, 1, "уже благословлённого второй раз не благословляют");
+  eq(planSupport({ A: [unit("Воин", 50, 16, { hit: hit("меч", 5, 10) }), priest], B: [dummy], enabled: false }).log, [], "выключено — никто ничего не накладывает");
+  eq(planSupport({ A: [unit("Воин", 50, 16, { hit: hit("меч", 5, 10) }), priest], B: [dummy], quick: true }).log, [], "к первому удару благословить не успеют");
+
+  // Удержание: провал 0,55, спасбросок каждый ход — 0,55 × (1 − 0,55³) / 0,45 / 3 от 2,5 раунда из трёх
+  const brute = unit("Громила", 60, 15, { hit: hit("дубина", 5, 10), save: 2, type: "humanoid" });
+  const mage = unit("Маг", 20, 12, { support: [hold, shield], slots: { 1: 3, 2: 1 } });
+  const held = planSupport({ A: [{ ...mage, support: [hold] }], B: [brute] });
+  is(held.parts.foeDamage, 1 - 2.5 / 3 * 0.55 * (1 - 0.55 ** 3) / 0.45 / 3, "удержание: враг пропускает часть боя", 1e-6);
+  is(held.log[0].chance, 0.55 * (1 - 0.55 ** 3) / 0.45 / 3, "шанс и срок удержания", 1e-6);
+  eq(planSupport({ A: [{ ...mage, support: [hold] }], B: [{ ...brute, traits: [{ item: "lr", name: "Легендарное сопротивление", en: "Legendary Resistance", uses: { n: 3 } }] }] }).log, [], "легендарное сопротивление: удерживать бесполезно");
+  eq(planSupport({ A: [{ ...mage, support: [hold] }], B: [{ ...brute, body: { ...brute.body, ci: ["paralyzed"] } }] }).log, [], "иммунного к параличу не удержать");
+  // Щит: реакция, +5 КД все три раунда (ячеек три) — и к первому удару тоже
+  const guarded = planSupport({ A: [{ ...mage, support: [shield] }], B: [brute], quick: true });
+  eq([guarded.log[0].how, guarded.state("A", "Маг", "w1").body.ac], ["reaction", 17], "щит реакцией: КД 12 → 17");
+  is(guarded.parts.foeDamage, 0.45 / 0.7, "щит: попадают 45 % вместо 70 %", 1e-6);
+  eq(planSupport({ A: [{ ...mage, support: [shield], slots: { 1: 1 } }], B: [brute] }).state("A", "Маг", "w").body.ac, 12 + 5 / 3, "одна ячейка — щит на один раунд из трёх");
+
+  // Магический доспех: без доспеха 13 + Ловкость, заранее; в доспехе не работает
+  const robe = (o = {}) => ({ ...unit("Маг", 20, 11, { support: [armor], slots: { 1: 1 } }), body: { ...body(20, 11), dex: 2, ...o } });
+  const pre = planSupport({ A: [robe()], B: [brute], quick: true });
+  eq([pre.log[0].how, pre.state("A", "Маг", "w1").body.ac], ["pre", 15], "магический доспех до боя: КД 11 → 15");
+  eq(planSupport({ A: [robe({ armored: true })], B: [brute], quick: true }).log, [], "в доспехе магический доспех не нужен");
+
+  // Лечение: 8 хитов бонусным действием, пока есть ячейки
+  const word = { id: "w.a", item: "w", name: "Лечащее слово", ident: "healing-word", kind: "spell", act: "heal", timing: "bonus", rounds: 0, slot: 1, target: { type: "creature", count: 1 }, heal: { avg: 8 }, effects: [] };
+  const healed = planSupport({ A: [unit("Воин", 50, 16, { hit: hit("меч", 5, 10) }), unit("Жрец", 30, 16, { support: [word], slots: { 1: 2 } })], B: [brute] });
+  // Каждому достанется по 7,5: больше этого лечить незачем, второе слово уходит второму
+  eq([healed.heal.A, healed.log[0].times, healed.log[0].to], [15, 2, ["Воин", "Жрец"]], "два лечащих слова: не больше ран и не в одного");
+  is(healed.parts.partyHp, 95 / 80, "лечение идёт в запас хитов отряда: 80 + 15");
+
+  // Чего посчитать нельзя — в список
+  const odd = [
+    { id: "x1", item: "x1", name: "Призыв зверей", kind: "spell", act: "summon", effects: [] },
+    { id: "x2", item: "x2", name: "Невидимость", ident: "invisibility", kind: "spell", act: "utility", timing: "action", conc: true, rounds: 600, slot: 2, target: { type: "creature", count: 1 }, effects: [{ name: "Невидимый", statuses: ["invisible"], changes: [] }] },
+    { id: "x3", item: "x3", name: "Убежище духа", kind: "spell", act: "utility", timing: "action", rounds: 10, slot: 1, target: { type: "creature", count: 1 }, effects: [{ name: "Убежище духа", statuses: [], changes: [] }] },
+    { id: "x4", item: "x4", name: "Очарование", kind: "spell", act: "save", timing: "action", rounds: 10, slot: 1, dc: 13, ability: "wis", target: { type: "creature", count: 1 }, effects: [{ name: "Обворожён", statuses: ["charmed"], changes: [] }] }
+  ];
+  const lost = planSupport({ A: [unit("Друид", 30, 14, { support: odd, slots: { 1: 3, 2: 2 } })], B: [brute] });
+  eq(lost.skipped.map((s) => s.why), ["summon", "breaks", "noData", "soft"], "неучтённое названо по причинам");
+  eq(lost.log, [], "неучтённое в расчёт не идёт");
+
+  // Подвохи: на листе не сказано, когда срабатывает; узы делят урон; сон спадает от удара; выведенный из строя бросает спасбросок каждый ход
+  const fear = { id: "q1", item: "q1", name: "Лик страха", kind: "feat", act: "save", timing: "other", when: "special", rounds: 10, dc: 15, ability: "wis", target: { type: "creature", count: 1 }, effects: [{ name: "Испуг", statuses: ["frightened"], changes: [] }] };
+  const vague = planSupport({ A: [unit("Ведьма", 30, 13, { support: [fear] })], B: [brute] });
+  eq([vague.log, vague.skipped.map((s) => s.why)], [[], ["noTiming"]], "без времени применения — не «всегда», а в список");
+  const regen = { id: "q2", item: "q2", name: "Регенерация", kind: "feat", act: "heal", timing: "other", when: "turnStart", rounds: 0, target: { type: "self" }, heal: { avg: 5 }, effects: [] };
+  const troll = planSupport({ A: [unit("Воин", 50, 16, { hit: hit("меч", 5, 10) })], B: [{ ...brute, support: [regen] }] });
+  eq([troll.log[0].how, troll.heal.B], ["passive", 15], "регенерация: каждый ход, три раунда по 5");
+  const bond = { id: "q3", item: "q3", name: "Защитные узы", en: "Warding Bond", ident: "warding-bond", kind: "spell", act: "utility", timing: "action", rounds: 600, slot: 2, target: { type: "creature", count: 1 }, effects: [{ name: "Защитные узы", statuses: [], changes: [ch("system.attributes.ac.bonus", "1", 1), { key: "system.traits.dr.value", raw: "ALL", type: "add" }] }] };
+  const bonded = planSupport({ A: [unit("Воин", 50, 16), unit("Жрец", 30, 16, { support: [bond], slots: { 2: 1 } })], B: [brute], quick: true }).state("A", "Воин", "w1").body;
+  eq([bonded.ac, bonded.drW], [17, {}], "защитные узы: +1 к КД, а сопротивление — нет: урон уходит наложившему");
+  const sleep = { ...hold, id: "q4", item: "q4", name: "Сон", ident: "sleep", effects: [{ name: "Спит", statuses: ["unconscious"], changes: [] }] };
+  is(planSupport({ A: [{ ...mage, support: [sleep] }], B: [brute] }).parts.foeDamage, 1 - 0.55 / 3, "сон спадает от первого удара: один раунд из трёх", 1e-6);
+  const plainHold = { ...hold, effects: [{ name: "Парализованный", statuses: ["paralyzed"], changes: [] }] };
+  is(planSupport({ A: [{ ...mage, support: [plainHold] }], B: [brute] }).parts.foeDamage, held.parts.foeDamage, "спасбросок каждый ход — и без пометки в данных", 1e-9);
+
+  eq(planSupport({ A: [{ ...mage, support: [hold] }], B: [{ ...brute, type: "giant" }] }).log, [], "удержание личности на великана не действует");
+  const potion = { id: "q5", item: "q5", name: "Зелье лечения", kind: "consumable", act: "heal", timing: "bonus", rounds: 0, target: { type: "creature", count: 1 }, heal: { avg: 7 }, pool: { key: "q5", n: 4 }, effects: [] };
+  const sober = planSupport({ A: [unit("Воин", 50, 16, { hit: hit("меч", 5, 10), support: [potion] })], B: [brute] });
+  eq([sober.log, sober.skipped.map((s) => s.why)], [[], ["consumable"]], "зелья в расчёт не идут, но названы");
+  // Заклинание с уроном и помехой: ячейка одна — помеха на треть боя, а не на весь
+  const flood = { id: "q6", item: "q6", name: "Потоп", kind: "spell", act: "save", timing: "action", dmg: true, rounds: 1, slot: 3, dc: 14, ability: "wis", target: { type: "creature", count: 0 }, effects: [{ name: "Потоп", statuses: ["poisoned"], changes: [] }] };
+  const wet = (slots) => planSupport({ A: [unit("Ведьма", 30, 13, { support: [flood], slots, enemy: { items: [{ id: "q6", name: "Потоп", timing: "action", pool: null, acts: [] }], multi: null, legendary: 0 } })], B: [{ ...brute, qty: 5 }] });
+  // Попадание 65 %, с помехой 42,25 %; помеха лежит 2,5/3 боя × 0,55 провала — на троих из пяти
+  is(wet({ 3: 3 }).parts.foeDamage, 1 - 3 / 5 * (2.5 / 3 * 0.55) * 0.35, "без указанной области помеха накрывает троих из пяти", 1e-9);
+  is((1 - wet({ 3: 1 }).parts.foeDamage) * 3, 1 - wet({ 3: 3 }).parts.foeDamage, "одна ячейка вместо трёх — втрое слабее", 1e-9);
+  eq(wet({}).log, [], "нет ячеек — нет и помехи");
+  // Аура модуля Aura Effects: свои вокруг носителя, кроме него самого
+  const banner = { id: "q7", item: "q7", name: "Знамя", kind: "equipment", act: "aura", timing: "passive", when: "aura", rounds: Infinity, target: { type: "ally", count: 0, area: { type: "radius", size: 30 } }, effects: [{ name: "Знамя", statuses: [], changes: [ch("system.attributes.ac.bonus", "1", 1)], aura: { disp: 1, self: false, size: 30 } }] };
+  const ring = planSupport({ A: [unit("Знаменосец", 40, 16, { support: [banner] }), unit("Воин", 50, 16), unit("Плут", 30, 14)], B: [brute], quick: true });
+  eq(["Знаменосец", "Воин", "Плут"].map((n) => ring.state("A", n, "w1").body.ac), [16, 17, 15], "аура: +1 к КД своим вокруг, носителю — нет");
+
+  // «Сам по себе»: своя команда внутри стороны. Волк бьёт на 5, со стаей на 7,5; громила на 5
+  is(planSupport({ A: [unit("Воин", 50, 16)], B: [{ ...wolf, qty: 1 }, brute] }).parts.foeDamage, 12.5 / 10, "волк рядом с громилой: стая есть");
+  is(planSupport({ A: [unit("Воин", 50, 16)], B: [{ ...wolf, qty: 1, solo: true }, brute] }).parts.foeDamage, 1, "волк сам по себе: стаи у него нет");
+  is(planSupport({ A: [unit("Воин", 50, 16)], B: [{ ...wolf, qty: 2, solo: true }, brute] }).parts.foeDamage, 20 / 15, "двое волков сами по себе — стая друг другу");
+  eq(planSupport({ A: [unit("Воин", 50, 16, { hit: hit("меч", 5, 10) }), { ...priest, solo: true }], B: [dummy] }).log, [], "жрец сам по себе чужих не благословляет");
+  is(planSupport({ A: [unit("Воин", 50, 16, { hit: hit("меч", 5, 10), solo: true }), priest], B: [dummy] }).parts.partyDamage, 1, "и того, кто сам по себе, не благословляют");
+  is(planSupport({ A: [{ ...mage, support: [hold], solo: true }], B: [brute] }).parts.foeDamage, held.parts.foeDamage, "помехи врагу от этого не зависят", 1e-9);
+
+  // Лагеря: отряд ни за кого — оба лагеря ему враги, но друг другу не помогают
+  is(planSupport({ A: [unit("Воин", 50, 16)], B: [{ ...wolf, qty: 1, camp: "foe" }, { ...brute, camp: "ally" }] }).parts.foeDamage, 1, "волк и громила из разных лагерей: стаи нет");
+  is(planSupport({ A: [unit("Воин", 50, 16)], B: [{ ...wolf, qty: 1, camp: "foe" }, { ...brute, camp: "foe" }] }).parts.foeDamage, 12.5 / 10, "из одного лагеря — стая есть");
+  is(planSupport({ A: [unit("Воин", 50, 16)], B: [{ ...wolf, qty: 2, camp: "foe", solo: true }, { ...brute, camp: "foe" }] }).parts.foeDamage, 20 / 15, "«сам по себе» внутри лагеря работает как раньше");
+
+  // Обе стороны разом: порядок величин и состав
+  const cap = { ...unit("Капитан", 39, 17, { hit: hit("меч", 4, 9) }), traits: [{ item: "ld", name: "Лидерство", en: "Leadership" }] };
+  const both = planSupport({ A: [unit("Воин", 44, 18, { hit: hit("меч", 7, 8), save: 3 }), { ...priest, key: "Жрец", hp: 31 }, { ...mage, hp: 18 }], B: [{ ...wolf, qty: 3 }, cap] });
+  ok(both.log.some((e) => e.side === "A" && e.by === "Жрец" && e.conc) && both.log.some((e) => e.side === "B" && e.name === "Тактика стаи"), "помогают обе стороны", both.log.map((e) => e.name));
+  eq(both.log.filter((e) => e.by === "Жрец" && e.conc).length, 1, "у жреца одна концентрация: благословение или щит веры");
+  ok(both.factor > 0.4 && both.factor < 2.5 && Math.abs(both.factor - both.parts.foeDamage * both.parts.foeHp / (both.parts.partyDamage * both.parts.partyHp)) < 1e-9, "множитель — из четырёх частей", both.factor);
+}
+
+// ---- Лагеря VS: за кого отряд, столкновение и обратно
+{
+  eq([standOf({}), standOf({ stand: "foe" }), standOf({ stand: "none" }), standOf({ stand: "x" }), standOf(null)], ["ally", "foe", "none", "ally", "ally"], "за кого отряд: по умолчанию за «Других»");
+  const F = [{ uuid: "a", qty: 2 }, { uuid: "b", qty: 1, side: "ally", solo: true }, { uuid: "a", qty: 3, side: "ally" }, { uuid: "c", qty: 1, side: "foe", solo: true }, { uuid: "z", qty: 0 }];
+  eq(F.map((f) => isHostile(f, "ally")), [true, false, false, true, true], "отряд за «Других»: враги — «Одни»");
+  eq(F.map((f) => isHostile(f, "foe")), [false, true, true, false, false], "отряд за «Одних»: враги — «Другие»");
+  ok(F.every((f) => isHostile(f, "none")), "отряд ни за кого: враги все");
+  eq(uniqueKeys(F.slice(0, 3)), ["a", "b", "a+"], "один вид в обоих лагерях — разные ключи");
+  eq(packSides(F, "ally"), { members: [{ uuid: "a", qty: 2 }, { uuid: "c", qty: 1 }], allies: [{ uuid: "b", qty: 1, solo: true }, { uuid: "a", qty: 3, solo: false }], second: [], solo: ["c"] }, "столкновение: участники — враги, кто за отряд — отдельно");
+  eq(packSides(F, "none").members, [{ uuid: "a", qty: 5 }, { uuid: "b", qty: 1 }, { uuid: "c", qty: 1 }], "отряд ни за кого: участники — оба лагеря, один вид одной строкой");
+  const norm = (list) => list.map((f) => `${f.uuid}|${f.qty}|${campOf(f)}|${!!f.solo}`).sort();
+  for (const stand of ["ally", "foe", "none"]) {
+    const p = packSides(F, stand);
+    const back = unpackSides(p.members, { stand, allies: p.allies, second: p.second, solo: p.solo });
+    eq([back.stand, norm(back.list)], [stand, norm(F.filter((f) => f.qty > 0))], `в столкновение и обратно, отряд: ${stand}`);
+  }
+  eq(unpackSides([{ uuid: "a", qty: 2 }], { allies: [{ uuid: "b", qty: 1 }], solo: ["a"] }),
+    { stand: "ally", list: [{ uuid: "a", qty: 2, side: "foe", solo: true }, { uuid: "b", qty: 1, side: "ally", solo: false }] }, "старое столкновение без отметки: отряд за «Других»");
+  const cut = packSides(F, "none");
+  eq(norm(unpackSides([{ uuid: "a", qty: 2 }, { uuid: "c", qty: 1 }], { stand: "none", second: cut.second, solo: cut.solo }).list), ["a|2|ally|false", "c|1|foe|true"], "ГМ убавил участников на листе — лишнего не придумываем");
+  eq(cut.second.map((s) => [s.uuid, !!s.only]), [["b", true], ["a", false]], "only — у вида, которого нет в первом лагере");
+  // Один вид дважды в одном лагере — в столкновении одна строка, и обратно никто не меняет лагерь
+  const tw = packSides([{ uuid: "x", qty: 3, side: "ally", solo: true }, { uuid: "x", qty: 2, side: "ally" }, { uuid: "o", qty: 1 }], "none");
+  eq(tw.second, [{ uuid: "x", qty: 5, solo: true, only: true }], "две строки одного вида в лагере — одна запись");
+  eq(norm(unpackSides(tw.members, { stand: "none", second: tw.second, solo: tw.solo }).list), ["o|1|foe|false", "x|5|ally|true"], "…и при чтении все остаются во втором лагере");
+  eq(norm(unpackSides([{ uuid: "x", qty: 5 }, { uuid: "o", qty: 1 }], { stand: "none", second: [{ uuid: "x", qty: 3, solo: true }, { uuid: "x", qty: 2, solo: false }], solo: [] }).list),
+    ["o|1|foe|false", "x|5|ally|true"], "повтор вида в записи второго лагеря складывается");
+  eq(packSides([{ uuid: "x", qty: 3, solo: true }, { uuid: "x", qty: 2 }], "ally"), { members: [{ uuid: "x", qty: 5 }], allies: [], second: [], solo: ["x"] }, "две строки одного вида у врагов — один участник");
+  // ГМ прибавил на листе тех, кто стоит только во втором лагере
+  const grow = packSides([{ uuid: "orc", qty: 4 }, { uuid: "elf", qty: 2, side: "ally" }], "none");
+  eq(norm(unpackSides([{ uuid: "orc", qty: 4 }, { uuid: "elf", qty: 4 }], { stand: "none", second: grow.second, solo: grow.solo }).list), ["elf|4|ally|false", "orc|4|foe|false"], "ГМ прибавил существ второго лагеря — они в нём и остаются");
+  eq(norm(unpackSides([{ uuid: "a", qty: 8 }], { stand: "none", second: [{ uuid: "a", qty: 3, solo: false }], solo: [] }).list), ["a|3|ally|false", "a|5|foe|false"], "вид в обоих лагерях: прибавка идёт к «Одним»");
+}
 
 console.log(`Пройдено ${passed}, провалов ${failed}`);
 process.exit(failed ? 1 : 0);

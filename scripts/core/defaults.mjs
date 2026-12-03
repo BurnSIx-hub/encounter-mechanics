@@ -49,6 +49,8 @@ export const DEFAULT_TUNING = {
   exhaustionStep: 0.1,
   /** Вес вклада союзника: (доля снятых хитов врагов + доля принятых ударов) × вес */
   allyRelief: 0.5,
+  /** Вес содействия: 1 — множитель из расчёта целиком, 0 — на сложность не влияет */
+  supportWeight: 0.5,
   /** Вес ресурса не от класса (вид, черта) против классового */
   minorResource: 0.5,
   /** Цена ячейки по кругам 1–9 */
@@ -67,6 +69,7 @@ export function mergeTuning(saved = {}) {
     conditions: { ...CONDITION_FACTORS, ...(s.conditions ?? {}) },
     exhaustionStep: s.exhaustionStep ?? DEFAULT_TUNING.exhaustionStep,
     allyRelief: s.allyRelief ?? DEFAULT_TUNING.allyRelief,
+    supportWeight: s.supportWeight ?? DEFAULT_TUNING.supportWeight,
     minorResource: s.minorResource ?? DEFAULT_TUNING.minorResource,
     slotCost: s.slotCost ?? [...DEFAULT_TUNING.slotCost]
   };
