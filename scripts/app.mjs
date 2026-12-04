@@ -977,7 +977,8 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
     const f = Store.load("filters");
     if (!f.blacklist.some((b) => b.key === key)) f.blacklist.push({ key, name });
     await Store.save("filters", f);
-    this.#variants = this.#variants?.filter((v) => !v.foes.some((x) => x.entry.key === key && !x.locked)) ?? null;
+    // Закреплённые и оставленные свои — не из подбора: из-за них варианты не убираем
+    this.#variants = this.#variants?.filter((v) => !v.foes.some((x) => x.entry.key === key && !x.locked && !x.kept)) ?? null;
     ui.notifications.info(fmt("Pick.Banned", { name }));
     this.render();
   }
@@ -1016,22 +1017,29 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
     // Без VS подбор лагерей не знает: закреплённые остаются в своём, новые встают к врагам отряда
     const enemyCamp = stand === "foe" ? "ally" : "foe";
     const lockedIn = (camp) => this.#camp(camp).filter((f) => f.locked);
+    // Без VS вторую сторону не подбираем: кто сейчас за отряд, тот и остаётся в каждом варианте
+    const keep = d.vs ? [] : this.#allies().map((f) => ({ entry: f, qty: f.qty, locked: !!f.locked, kept: true, side: campOf(f) }));
+    const keepXp = keep.reduce((n, x) => n + (x.entry.xp ?? 0) * x.qty, 0);
+    // Есть вторая сторона: вклад союзников по опыту угадывается грубо — берём вариантов с запасом и отбираем после точного счёта
+    const sided = d.vs || keep.length > 0;
     const opts = {
       pool: await this.#pool(), thresholds: d.basis === "full" ? full : now, rules: d.rules, partySize: party.length,
-      target: d.target[d.rules], composition: d.composition, count: d.safeFirst ? 150 : d.vs ? 60 : 10,
-      locked: d.vs ? lockedIn(flip ? "ally" : "foe") : this.#foes().filter((f) => f.locked)
+      target: d.target[d.rules], composition: d.composition, count: d.safeFirst ? 150 : sided ? 60 : 10,
+      locked: d.vs ? lockedIn(flip ? "ally" : "foe") : this.#foes().filter((f) => f.locked),
+      // Свои оттягивают часть врагов: в черновой прикидке — по опыту, точнее — после чтения
+      ...(keep.length ? { relief: Math.round(keepXp * Store.tuning().allyRelief) } : {})
     };
     // Отряд ни за кого: вторая сторона врагов не оттягивает, а добавляется к ним — в черновой прикидке на 60 % своего опыта
     const vsOpts = d.vs ? {
       allyPool: await this.#allyPool(), lockedAllies: lockedIn(flip ? "foe" : "ally"), reliefShare: stand === "none" ? -0.6 : Store.tuning().allyRelief
     } : null;
     const make = (o) => {
-      if (!d.vs) return buildVariants(o).map((v) => ({ ...v, foes: v.foes.map((x) => ({ ...x, side: x.locked ? campOf(x.entry) : enemyCamp })) }));
+      if (!d.vs) return buildVariants(o).map((v) => ({ ...v, foes: [...v.foes.map((x) => ({ ...x, side: x.locked ? campOf(x.entry) : enemyCamp })), ...keep] }));
       const list = buildVsVariants({ ...o, ...vsOpts });
       if (flip) for (const v of list) v.foes = v.foes.map((x) => ({ ...x, side: campOf(x) === "ally" ? "foe" : "ally" }));
       return list;
     };
-    const item = (x) => ({ name: x.entry.name, uuid: x.entry.uuid, qty: x.qty, xp: x.entry.xp, side: x.side, solo: !!x.locked && !!x.entry.solo });
+    const item = (x) => ({ name: x.entry.name, uuid: x.entry.uuid, qty: x.qty, xp: x.entry.xp, side: x.side, solo: (!!x.locked || !!x.kept) && !!x.entry.solo });
     const sides = (v) => [v.foes.filter((x) => isHostile(x, stand)).map(item), v.foes.filter((x) => !isHostile(x, stand)).map(item)];
     // Содействие сдвигает оценку: по пробным вариантам узнаём, насколько, и целим подбор с поправкой
     let aim = 1;
@@ -1063,23 +1071,24 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
       const k = (await this.#plan(party, foes, side))?.k ?? 1;
       // Отряд ни за кого, а враги стоят в обоих лагерях (без VS — закреплённые): их драка считается всё равно
       const feud = stand === "none" && enemies.some((x) => campOf(x) === "ally") && enemies.some((x) => campOf(x) === "foe");
-      if (d.vs || feud || k !== 1 || aim !== 1) {
+      const mixed = d.vs || feud || side.length > 0;
+      if (mixed || k !== 1 || aim !== 1) {
         // Подбирали по опыту; теперь, когда все прочитаны, считаем настоящий вклад союзника и содействие сторон
         const xps = enemies.map((x) => ({ xp: x.entry.xp, qty: x.qty }));
-        const n = d.vs || feud ?(await this.#relief(foes, side, party.length, rate(xps, opts.thresholds, d.rules, party.length).value)).n : 0;
+        const n = mixed ? (await this.#relief(foes, side, party.length, rate(xps, opts.thresholds, d.rules, party.length).value)).n : 0;
         v.rating = rate(xps, opts.thresholds, d.rules, party.length, n, k);
         v.inside = v.rating.value >= win.min && v.rating.value <= win.max;
         v.miss = v.inside ? 0 : Math.min(Math.abs(v.rating.value - win.min), Math.abs(v.rating.value - win.max));
       }
       checked.push(v);
-      if (!d.safeFirst && d.vs && v.inside && !v.blank && ++hits >= 8) break;
+      if (!d.safeFirst && sided && v.inside && !v.blank && ++hits >= 8) break;
       if (v.inside && !v.kills.length && !v.unsure && ++safe >= 5) break;
     }
     const rank = (v) => v.solo.length * 10 + v.focus.length * 2 + (v.unsure ? 25 : 0);
     const seen = checked.length;
     const solid = checked.filter((v) => !v.blank);
     if (solid.length >= 3) checked.splice(0, checked.length, ...solid);
-    if (d.vs) checked.sort((a, b) => (b.inside - a.inside) || (a.miss - b.miss));
+    if (sided) checked.sort((a, b) => (b.inside - a.inside) || (a.miss - b.miss));
     if (d.safeFirst) checked.sort((a, b) => (b.inside - a.inside) || (rank(a) - rank(b)));
     // Что вышло из просмотра: сколько исходов безопасны и кого не уберечь ни в одном
     const good = checked.filter((v) => v.inside && !v.kills.length && !v.unsure).length;
@@ -1094,7 +1103,7 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
     const v = this.#variants?.[i];
     if (!v) return;
     this.#taken = i;
-    this.draft.foes = v.foes.map((x) => ({ ...pickEntry(x.entry), qty: x.qty, locked: !!x.locked, side: x.side ?? "foe", ...(x.locked && x.entry.solo ? { solo: true } : {}) }));
+    this.draft.foes = v.foes.map((x) => ({ ...pickEntry(x.entry), qty: x.qty, locked: !!x.locked, side: x.side ?? "foe", ...((x.locked || x.kept) && x.entry.solo ? { solo: true } : {}) }));
     this.#touch();
   }
 
@@ -1220,8 +1229,10 @@ function distinct(list, stand) {
   // Вторая сторона подбора: кто за отряд, а если он ни за кого — лагерь «Другие»
   const other = (x) => (stand === "none" ? campOf(x) === "ally" : !isHostile(x, stand));
   for (const v of list) {
-    const keys = v.foes.filter((x) => !x.locked).map((x) => x.entry.key);
-    const main = [keys[0], v.foes.find((x) => other(x) && !x.locked)?.entry.key].filter(Boolean);
+    // Закреплённые и оставленные без VS свои одинаковы во всех вариантах — по ним не различаем
+    const picked = v.foes.filter((x) => !x.locked && !x.kept);
+    const keys = picked.map((x) => x.entry.key);
+    const main = [keys[0], picked.find(other)?.entry.key].filter(Boolean);
     if (main.some((k) => used.has(k))) rest.push(v);
     else {
       first.push(v);
