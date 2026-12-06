@@ -52,6 +52,23 @@
         </div>
       </div>
 
+      {{#if verdict}}
+      {{!-- Вердикт по розыгрышу боя: ступень, место на шкале и факты, из которых она сложилась --}}
+      <div class="em-gauge em-sim" data-gauge="{{main.key}}" data-value="{{main.value}}">
+        <div class="em-verdict d-{{verdict.cls}}" data-tooltip="{{verdict.tip}}">{{verdict.label}}</div>
+        {{#if verdict.alt}}<div class="em-small em-muted em-alt">{{verdict.alt.text}} <b class="d-{{verdict.alt.cls}}">{{verdict.alt.label}}</b></div>{{/if}}
+        <div class="em-scale">
+          <b class="em-mark bare" style="left:clamp(4px, {{verdict.pos}}%, calc(100% - 4px))"></b>
+          <div class="em-track">{{#each verdict.zones}}<i class="d-{{cls}} {{#if cur}}cur{{/if}}" style="flex:1"></i>{{/each}}</div>
+          <div class="em-zones">{{#each verdict.zones}}<span class="{{#if cur}}cur{{/if}}" style="flex:1">{{name}}</span>{{/each}}</div>
+        </div>
+        <ul class="em-facts">
+          {{#each verdict.facts}}
+          <li class="{{#if decided}}decided d-{{../verdict.cls}}{{/if}}"><i class="fa-solid {{icon}}"></i><span>{{#if decided}}<b>{{text}}</b> — {{localize "encounter-mechanics.Verdict.Decided"}}{{else}}{{text}}{{/if}}{{#if sub}}<small>{{sub}}</small>{{/if}}</span></li>
+          {{/each}}
+        </ul>
+      </div>
+      {{else}}
       <div class="em-gauge" data-gauge="{{main.key}}" data-value="{{main.value}}">
         <div class="em-verdict d-{{main.cls}}">{{main.label}}</div>
         {{#if hasParty}}
@@ -65,10 +82,18 @@
         <div class="em-small em-muted em-alt">{{localize "encounter-mechanics.Pick.NeedParty"}}</div>
         {{/if}}
       </div>
+      {{/if}}
 
       <div class="em-side r">
+        {{#if verdict}}
+        {{!-- Опыт по DMG — справкой в углу --}}
+        <div class="em-small em-muted">{{localize "encounter-mechanics.Verdict.ByXP"}}</div>
+        <div class="em-xp">{{main.valueText}}<small>{{localize "encounter-mechanics.Battle.XP"}}</small></div>
+        <div class="em-small d-{{main.cls}} em-xp-label">{{main.label}}</div>
+        {{else}}
         <h3>{{localize "encounter-mechanics.Battle.Foes"}}</h3>
         <div class="em-big">{{main.valueText}}<small>{{localize "encounter-mechanics.Battle.XP"}}</small></div>
+        {{/if}}
         <div class="em-row">
           {{#if xpNote}}<span class="em-small em-muted">{{xpNote}}</span>{{/if}}
           <div class="em-seg">

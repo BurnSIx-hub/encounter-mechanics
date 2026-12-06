@@ -1,6 +1,6 @@
 /** Актёры dnd5e → простые объекты для считающего ядра. Умения узнаются по данным, а не по названиям. */
 
-import { averageFormula, parseMultiattack, projectileCount } from "./core/damage.mjs";
+import { averageFormula, parseMultiattack, projectileCount, enemyRound } from "./core/damage.mjs";
 import { dedupeKey, splitName, isGood } from "./core/names.mjs";
 import { xpForCr } from "./core/difficulty.mjs";
 
@@ -163,29 +163,42 @@ async function linkedSpells(actor) {
   return { out, lost };
 }
 
+/** Перезарядка «5–6»: шанс вернуть применение в начале хода */
+function rechargeOf(uses) {
+  const r = Array.from(uses?.recovery ?? []).find((x) => x?.period === "recharge");
+  if (!r) return 0;
+  const v = Number(r.formula) || 6;
+  return Math.max(0, Math.min(1, (7 - v) / 6));
+}
+
 /** Сколько раз за бой этим можно ударить: расход самого умения или сотворения, которое дало заклинание */
 function poolOf(item, activity) {
   const linked = item.type === "spell" ? item.system.linkedActivity : null;
   const src = linked ?? activity;
   const owner = linked?.item ?? item;
   for (const t of src.consumption?.targets ?? []) {
-    if (t.type === "activityUses" && Number(src.uses?.max)) return { key: `${owner.id}.${src.id}`, n: Number(src.uses.max) };
+    if (t.type === "activityUses" && Number(src.uses?.max)) return { key: `${owner.id}.${src.id}`, n: Number(src.uses.max), recharge: rechargeOf(src.uses) };
     if (t.type !== "itemUses") continue;
     const from = t.target ? owner.actor?.items.get(t.target) : owner;
-    if (Number(from?.system.uses?.max)) return { key: from.id ?? from.uuid, n: Number(from.system.uses.max) };
+    if (Number(from?.system.uses?.max)) return { key: from.id ?? from.uuid, n: Number(from.system.uses.max), recharge: rechargeOf(from.system.uses) };
   }
   return null;
 }
 
-/** Какими ячейками заклинание можно сотворить: три старших круга, у каждого свой запас */
+/**
+ * Какими ячейками заклинание можно сотворить: три старших круга, у каждого свой запас.
+ * Нет подходящих ячеек (или все потрачены, когда считаем по текущему) — в бою его не сотворить;
+ * заклинание «только ритуалом» — тоже: ритуал идёт десять минут
+ */
 function castings(item, actor, now = false) {
   const base = [{ up: 0, slot: null }];
+  if (item.type === "spell" && item.system.method === "ritual" && !item.system.linkedActivity) return [];
   if (item.type !== "spell" || !(item.system.level > 0) || item.system.linkedActivity) return base;
   if (!CONFIG.DND5E.spellcasting?.[item.system.method]?.slots) return base;
   const slots = Object.entries(actor.system.spells ?? {})
     .map(([key, s]) => ({ key, level: Number(s?.level ?? key.replace(/\D/g, "")) || 0, n: Number(now ? s?.value : s?.max) || 0 }))
     .filter((s) => s.n > 0 && s.level >= item.system.level).sort((a, b) => b.level - a.level).slice(0, 3);
-  return slots.length ? slots.map((s) => ({ up: s.level - item.system.level, slot: { key: `slot.${s.key}`, n: s.n } })) : base;
+  return slots.map((s) => ({ up: s.level - item.system.level, slot: { key: `slot.${s.key}`, n: s.n } }));
 }
 
 function actsOf(item, up = 0, slot = null, now = false) {
@@ -193,10 +206,13 @@ function actsOf(item, up = 0, slot = null, now = false) {
   let bad = false;
   const list = Array.from(item.system.activities ?? []);
   const hasAttack = list.some((a) => a.type === "attack");
+  // «Дверь в пространстве»: урон без спасброска рядом с телепортом — это урон себе при неудачном переносе
+  const teleport = list.some((a) => a.type === "teleport");
   for (const a of list) {
     // Сотворение: само заклинание считается отдельной строкой
     if (a.type === "cast") continue;
     if (!["attack", "save", "damage"].includes(a.type)) continue;
+    if (teleport && a.type === "damage") continue;
     const { list: damage, bad: b } = damageOf(a, up);
     const count = item.type === "spell" ? projectileCount(item.identifier, item.name, {
       level: (Number(item.system.level) || 0) + (up || item.scalingIncrease || 0), cantrip: item.scalingIncrease ?? 0,
@@ -212,8 +228,12 @@ function actsOf(item, up = 0, slot = null, now = false) {
     // «Сон» и «Цветные брызги»: бросок без вида урона — не урон
     if (item.type === "spell" && a.type === "damage" && damage.every((d) => !d.types.length)) continue;
     const uses = slot ? null : usesOf(item, a);
-    const act = { kind: a.type, damage, timing, rider, cost: Number(a.activation?.value) || 1, pool: slot ?? (uses ? { key: uses.key, n: now ? uses.now : uses.n } : null) };
+    const act = { kind: a.type, damage, timing, via: type, rider, cost: Number(a.activation?.value) || 1, pool: slot ?? (uses ? { key: uses.key, n: now ? uses.now : uses.n, recharge: uses.recharge || 0 } : null) };
     if (count > 1) act.times = count;
+    // Область и несколько целей: в бою по ходам такой удар достаётся не одному
+    const tpl = a.target?.template;
+    if (tpl?.type) act.area = { type: tpl.type, size: Number(tpl.size) || 0 };
+    else if (Number(a.target?.affects?.count) > 1) act.targets = Number(a.target.affects.count);
     if (item.type === "spell") act.spell = true;
     if (a.type === "attack") {
       let toHit = null;
@@ -239,8 +259,10 @@ function actsOf(item, up = 0, slot = null, now = false) {
 }
 
 /** Снимок врага и список того, что посчитать не удалось */
-export async function snapshotEnemy(actor, { pc = false, now = false } = {}) {
+export async function snapshotEnemy(actor, { pc = false, now = false, nested = false } = {}) {
   const notes = new Set();
+  // Что есть на листе, но в бой по ходам не попало (призыв по ПО на выбор и т. п.)
+  const missed = new Set();
   const items = [];
   const refs = [];
   const support = [];
@@ -258,7 +280,9 @@ export async function snapshotEnemy(actor, { pc = false, now = false } = {}) {
       console.warn("encounter-mechanics | умение не разобрано", item.name, err);
     }
     if (pc && (item.type === "consumable" || (item.type === "weapon" && item.system.equipped === false))) continue;
-    const [top, ...lower] = castings(item, actor, now).map((c) => actsOf(item, c.up, c.slot, now));
+    const ways = castings(item, actor, now);
+    if (!ways.length) continue;
+    const [top, ...lower] = ways.map((c) => actsOf(item, c.up, c.slot, now));
     const { acts } = top;
     if (top.bad) notes.add("formula");
     const attacks = Array.from(item.system.activities).filter((a) => a.type === "attack");
@@ -268,8 +292,30 @@ export async function snapshotEnemy(actor, { pc = false, now = false } = {}) {
         melee: attacks.some((a) => a.attack?.type?.value !== "ranged"), ranged: attacks.some((a) => a.attack?.type?.value === "ranged")
       });
     }
-    // Одно умение может работать и действием, и легендарным: делим по времени
-    for (const list of [acts, ...lower.map((l) => l.acts)]) for (const x of splitByTiming(list)) items.push({ id: item.id, name: item.name, weapon: item.type === "weapon", ...x });
+    // Призыв без своего урона («Призыв феи», «Духовное оружие»): существо встаёт на сторону заклинателя
+    const summon = !nested && !acts.length && item.type === "spell" ? Array.from(item.system.activities).find((a) => a.type === "summon") : null;
+    if (summon) {
+      let pickId = null;
+      for (const c of ways) {
+        try {
+          const one = await summonItem(item, summon, c.up, c.slot ?? usesPool(item, summon, now), pickId);
+          pickId ??= one?.profile ?? null;
+          if (one?.skip) missed.add(`${clean(item.name)}: ${one.skip}`);
+          else if (one) items.push(one);
+        } catch (err) {
+          console.warn("encounter-mechanics | призыв не прочитался", item.name, err);
+          missed.add(`${clean(item.name)}: error`);
+        }
+      }
+      continue;
+    }
+    // Одно умение может работать и действием, и легендарным: делим по времени.
+    // Длящееся заклинание — одной записью: сотворение и то, чем оно бьёт потом
+    for (const list of [acts, ...lower.map((l) => l.acts)]) {
+      const p = persistItem(item, list);
+      if (p) items.push(p);
+      else for (const x of splitByTiming(list)) items.push({ id: item.id, name: item.name, weapon: item.type === "weapon", ...x });
+    }
   }
 
   // Мультиатака ссылается на предметы; у части атак действие не проставлено
@@ -293,7 +339,7 @@ export async function snapshotEnemy(actor, { pc = false, now = false } = {}) {
   if (legendary && !items.some((i) => i.timing === "legendary")) notes.add("legendary");
   if (!items.some((i) => i.timing === "action")) notes.add("noDamage");
   if (linked.out.length || actor.items.some((i) => i.type === "spell")) notes.add("spellList");
-  return { uuid: actor.uuid, name: actor.name, items: ordered, multi, legendary, notes: [...notes], body: bodyOf(actor), ...helperOf(actor, support) };
+  return { uuid: actor.uuid, name: actor.name, items: ordered, multi, legendary, notes: [...notes], missed: [...missed], body: bodyOf(actor), ...helperOf(actor, support) };
 }
 
 /** Цель для чужих ударов: хиты, КД, спасброски, сопротивления */
@@ -307,6 +353,145 @@ function bodyOf(actor) {
   return {
     hp: max, hpNow: Math.max(0, Number(hp.value ?? max) || 0) + (Number(hp.temp) || 0),
     ac: Number(s.attributes?.ac?.value) || 10, saves, dr: trait("dr"), di: trait("di"), dv: trait("dv"), ...frameOf(actor)
+  };
+}
+
+/* --------------------------------- Призыв --------------------------------- */
+
+/** Цель «вообще»: по ней выбираем, какой из вариантов призыва сильнее */
+const PROBE = { hp: 60, ac: 15, saves: { str: 3, dex: 3, con: 3, int: 3, wis: 3, cha: 3 }, dr: [], di: [], dv: [] };
+
+function usesPool(item, activity, now) {
+  const uses = usesOf(item, activity);
+  return uses ? { key: uses.key, n: now ? uses.now : uses.n, recharge: uses.recharge || 0 } : null;
+}
+
+/**
+ * Призванное существо — как его соберёт dnd5e (хиты, КД, атака и Сл заклинателя, круг), но в памяти:
+ * временный актёр, ничего не создаётся и не сохраняется
+ */
+const SOURCES = new Map();
+const sourceOf = (uuid) => {
+  if (!SOURCES.has(uuid)) SOURCES.set(uuid, fromUuid(uuid).catch(() => null));
+  return SOURCES.get(uuid);
+};
+/** «Число атак, равное половине круга заклинания»: в тексте формула, в мультиатаку её не прочесть */
+const HALF_LEVEL = /половин\S*\s+круга|half\s+(of\s+)?(this|the)\s+spell.?s\s+level|summon\.level\s*\/\s*2/i;
+
+async function summonedSnapshot(act, profile, level) {
+  const src = profile.uuid ? await sourceOf(profile.uuid) : null;
+  if (!src || src.documentName !== "Actor") return null;
+  const { actorUpdates } = await act.getChanges(src, profile, {});
+  const { effects = [], items = [], ...rest } = actorUpdates;
+  const data = src.toObject();
+  foundry.utils.mergeObject(data, foundry.utils.expandObject(rest));
+  data.effects = [...(data.effects ?? []), ...effects];
+  for (const u of items) {
+    const it = data.items.find((x) => x._id === u._id);
+    if (!it) continue;
+    const { _id, effects: fx, ...other } = u;
+    foundry.utils.mergeObject(it, foundry.utils.expandObject(other));
+    if (fx) it.effects = fx;
+  }
+  const temp = new Actor.implementation(data);
+  const enemy = await snapshotEnemy(temp, { nested: true });
+  // Мультиатака духов: столько атак, сколько половина круга
+  const multiItem = temp.items.find((i) => isMultiattack(i));
+  if (multiItem && HALF_LEVEL.test(String(multiItem.system.description?.value ?? ""))) {
+    const n = Math.max(1, Math.floor(level / 2));
+    const attacks = enemy.items.filter((i) => i.timing === "action" && i.acts.some((a) => a.kind === "attack")).map((i) => i.id);
+    if (enemy.multi?.routines?.length) enemy.multi.routines = enemy.multi.routines.map((r) => r.map((st, k) => (k === 0 ? { ...st, count: n } : st)));
+    else if (attacks.length) enemy.multi = { routines: [[{ count: n, items: [...new Set(attacks)], any: true }]], text: `${n} ×` };
+    enemy.notes = enemy.notes.filter((x) => x !== "multiattack");
+  }
+  let count = 1;
+  try {
+    count = Math.max(1, Math.round(Number(new Roll(String(profile.count || "1"), act.getRollData()).evaluateSync({ strict: false }).total) || 1));
+  } catch { /* один */ }
+  return { name: clean(temp.name), count, enemy, body: enemy.body };
+}
+
+/**
+ * Заклинание призыва на одной ячейке: сотворение тратит ячейку и ход, существа встают на сторону заклинателя
+ * и держатся, пока длится заклинание (и концентрация). Из нескольких видов («Призыв феи») — самый сильный.
+ * Призыв «по ПО на выбор» в бою не угадать — помечаем
+ */
+async function summonItem(item, activity, up, pool, pickId = null) {
+  const cast = timingOf(activity.activation?.type || item.system.activation?.type || "");
+  if (cast !== "action" && cast !== "bonus") return null;
+  if (activity.summon?.mode === "cr") return { skip: "summonCr" };
+  let act = activity;
+  if (up > 0) act = item.clone({ "system.level": item.system.level + up }, { keepId: true }).system.activities.get(activity.id) ?? activity;
+  const level = Number(act.relevantLevel) || 0;
+  const fits = (p) => (p.level?.min == null || level >= p.level.min) && (p.level?.max == null || level <= p.level.max);
+  let best = null;
+  // Вид выбираем на старшей ячейке, на младших берём тот же
+  const all = Array.from(act.profiles ?? []).filter(fits);
+  const list = pickId && all.some((p) => p._id === pickId) ? all.filter((p) => p._id === pickId) : all.slice(0, 5);
+  for (const p of list) {
+    const s = await summonedSnapshot(act, p, level);
+    if (!s) continue;
+    const dpr = enemyRound({ ...s.enemy, scale: 1 }, PROBE).expected * s.count;
+    if (!best || dpr > best.dpr) best = { ...s, dpr, profile: p._id };
+  }
+  if (!best) return list.length ? { skip: "noActor" } : null;
+  if (!(best.dpr > 0)) return { skip: "noDamage" };
+  const rounds = roundsOf(item.system.duration);
+  return {
+    id: item.id, name: item.name, weapon: false, timing: cast, cost: 1, pool, acts: [], profile: best.profile,
+    persist: { mode: "summon", rounds: Number.isFinite(rounds) && rounds > 0 ? rounds : 14400, conc: !!item.system.properties?.has?.("concentration"), again: [] },
+    // Один хит («Призрачное оружие») — сила, а не существо: по нему не бьют
+    summon: { key: `${item.id}@${level}`, name: best.name, count: best.count, enemy: best.enemy, body: best.body, ghost: !(best.body.hp > 1) }
+  };
+}
+
+/**
+ * Не длящийся урон, хотя заклинание длится: «Паутина» жжёт, только если её подожгли; «Сглаз» и «Метка охотника» —
+ * довесок к своим попаданиям (его считает содействие); «Радужная стена» бьёт лишь того, кто сквозь неё идёт
+ */
+const NOT_PERSIST = /^(web|hex|hunters-mark|prismatic-wall)$|^паутина|^сглаз|метка охотника|радужная стена/i;
+
+/**
+ * Заклинание, которое бьёт не один раз: «Призрачные стражи», «Лунный луч», «Ведьмин снаряд», «Огненный клинок»…
+ * Сотворение тратит ячейку и время сотворения; потом заклинание бьёт само каждый раунд (auto)
+ * или за бонусное действие и действие (bonus, action), пока длится и пока держится концентрация.
+ * Как оно бьёт потом, видно по времени активности: отличное от времени сотворения — это повтор;
+ * без времени — само. Одна атака или область без отдельного повтора: область держится и бьёт сама,
+ * атака повторяется действием; одиночный спасбросок («Шип разума») — один раз. Кроме того, отдельное сотворение плюс удар действием («Призыв молнии») —
+ * удар и при сотворении, и действием потом.
+ */
+function persistItem(item, list) {
+  if (item.type !== "spell" || NOT_PERSIST.test(item.identifier ?? "") || NOT_PERSIST.test(clean(item.name))) return null;
+  const rounds = roundsOf(item.system.duration);
+  if (!(rounds >= 2)) return null;
+  const castVia = item.system.activation?.type ?? "";
+  const cast = timingOf(castVia);
+  if (cast !== "action" && cast !== "bonus") return null;
+  const dmg = list.filter((a) => !a.rider);
+  if (!dmg.length) return null;
+  const riders = list.filter((a) => a.rider);
+  let first = dmg.filter((a) => a.via === castVia);
+  let later = dmg.filter((a) => a.via !== castVia);
+  let mode;
+  if (later.length) {
+    const t = later[0].timing;
+    mode = t === "action" || t === "bonus" ? t : "auto";
+    later = later.filter((a) => (mode === "auto" ? !["action", "bonus"].includes(a.timing) : a.timing === mode));
+  } else {
+    const a = first[0];
+    const castAct = Array.from(item.system.activities ?? []).some((x) => x.type === "utility" && (x.activation?.type ?? "") === castVia);
+    if (castAct && a.timing === "action") mode = "action";
+    else if (a.area) mode = "auto";
+    else if (a.kind === "attack") mode = "action";
+    else return null;
+    later = [a];
+  }
+  const pool = dmg.find((a) => a.pool)?.pool ?? null;
+  const again = later.map((a, k) => ({ id: `${item.id}~${k}${pool?.key ? "@" + pool.key : ""}`, name: item.name, timing: mode, acts: [a, ...(a.kind === "attack" ? riders : [])], pool: null }));
+  return {
+    id: item.id, name: item.name, weapon: false, timing: cast, cost: Number(item.system.activation?.value) || 1, pool,
+    acts: first.length ? [...first, ...riders] : [],
+    persist: { mode, rounds: Number.isFinite(rounds) ? rounds : 14400, conc: !!item.system.properties?.has?.("concentration"), again }
   };
 }
 

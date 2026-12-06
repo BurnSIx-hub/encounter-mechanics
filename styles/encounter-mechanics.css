@@ -140,6 +140,19 @@
 .em-zones { position: relative; display: flex; gap: 3px; margin-top: 6px; height: 17px; font-size: 12px; color: var(--em-muted); }
 .em-zones span { text-align: center; white-space: nowrap; min-width: 0; }
 .em-zones span.cur { color: var(--em-bright); font-weight: 700; }
+/* Вердикт по розыгрышу боя: метка без числа, под шкалой — факты */
+.em-sim .em-scale { padding-top: 6px; }
+.em-mark.bare { top: 2px; }
+.em-mark.bare::after { height: 18px; width: 3px; }
+.em-facts { list-style: none; margin: 8px 0 0; padding: 0; text-align: left; font-size: 13px; line-height: 1.45; }
+.em-facts li { display: flex; gap: 8px; align-items: baseline; }
+.em-facts li > i { width: 14px; flex: none; text-align: center; color: var(--em-muted); font-size: 12px; }
+.em-facts li.decided > i { color: var(--c, #d9463f); }
+.em-facts b { color: var(--em-bright); }
+.em-facts small { display: block; font-size: 12px; color: var(--em-muted); }
+.em-xp { font: 700 20px/1 var(--em-cond); margin-top: 6px; color: var(--em-text); }
+.em-xp small { font: 400 12px var(--em-sans); color: var(--em-muted); margin-left: 5px; }
+.em-xp-label { color: var(--c, var(--em-muted)); margin-top: 3px; }
 .em-root .em-zones em { position: absolute; top: 0; transform: translateX(-50%); font-size: 11.5px; font-variant-numeric: tabular-nums; }
 
 .em-arena { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 56px minmax(0, 1fr); padding: 12px 18px 10px 24px; }

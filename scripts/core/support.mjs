@@ -6,7 +6,7 @@
  *            traits (черты без данных), slots {круг: число}, abil {cha: мод}, prof, type, has (имена уже действующих эффектов)}
  */
 
-import { enemySustained, failChance, hitChance, anyOf, FIGHT_ROUNDS } from "./damage.mjs";
+import { enemySustained, failChance, hitChance, anyOf, areaTargets, FIGHT_ROUNDS } from "./damage.mjs";
 
 const KINDS = ["mwak", "rwak", "msak", "rsak"];
 const PROB = ["adv", "dis", "grantAdv", "grantDis", "grantAdvMelee", "grantDisRanged", "incap", "critMelee", "extra"];
@@ -309,16 +309,6 @@ const matchRule = (rules, x) => rules.find((r) => r.re.test(x.ident ?? "") || r.
 
 /* ------------------------------ Умения существа ------------------------------ */
 
-/** Сколько целей накроет область: мест никто не знает, берём осторожно */
-function areaTargets(area, pool, aura) {
-  if (aura) return pool;
-  const s = Number(area?.size) || 0;
-  const t = area?.type ?? "";
-  if (t === "line" || t === "wall" || t === "ray") return Math.min(2, pool);
-  if (t === "cone") return Math.min(s <= 15 ? 2 : s <= 30 ? 3 : 4, pool);
-  return Math.min(s <= 10 ? 2 : s <= 20 ? 3 : 4, pool);
-}
-
 /** Несколько эффектов у одного умения — варианты на выбор (вид энергии, характеристика) или всё разом? */
 function isChoice(effects) {
   if (effects.length < 2) return false;
@@ -330,7 +320,7 @@ function readUnit(u, ctx, side) {
   const mates = side.filter((t) => t.team === u.team);
   u.abilities = [];
   u.skipped = [];
-  const skip = (name, why, detail = "") => u.skipped.push({ by: u.name, name, why, detail });
+  const skip = (opt, why, detail = "") => u.skipped.push({ by: u.name, name: opt.name, item: opt.item ?? null, why, detail });
   const done = new Set();
   const push = (opt, extra) => {
     const ab = {
@@ -341,12 +331,12 @@ function readUnit(u, ctx, side) {
     // Часовое без концентрации накладывают до боя; минутное сотворение в бою не успеть
     if (opt.cast === "long" && !(ab.rounds >= 600 && !ab.conc && ab.aim !== "foes")) return;
     ab.pre = ab.aim !== "foes" && !ab.conc && ab.rounds >= 600 && ab.timing !== "passive" && ab.timing !== "reaction" && !ab.rider;
-    if (ab.rider && !["action", "bonus", "other"].includes(ab.timing)) return skip(opt.name, "timing");
+    if (ab.rider && !["action", "bonus", "other"].includes(ab.timing)) return skip(opt, "timing");
     if (ab.rider) ab.timing = "rider";
     else if (ab.timing === "other" || ab.timing === "legendary" || ab.timing === "lair" || ab.timing === "mythic") {
-      if (ab.timing !== "other") return skip(opt.name, "timing");
+      if (ab.timing !== "other") return skip(opt, "timing");
       // На листе не сказано, когда срабатывает: даром и всегда считаем только то, что идёт каждый ход (регенерация)
-      if (opt.when !== "turnStart" && opt.when !== "turnEnd") return skip(opt.name, "noTiming");
+      if (opt.when !== "turnStart" && opt.when !== "turnEnd") return skip(opt, "noTiming");
       ab.timing = "passive";
     }
     u.abilities.push(ab);
@@ -354,10 +344,10 @@ function readUnit(u, ctx, side) {
   };
 
   for (const opt of u.support ?? []) {
-    if (opt.act === "summon" || opt.act === "transform") { skip(opt.name, opt.act); continue; }
+    if (opt.act === "summon" || opt.act === "transform") { skip(opt, opt.act); continue; }
     // Зелья и свитки — запас игроков: выпьют или нет, мастер знать не может
-    if (opt.kind === "consumable") { skip(opt.name, "consumable"); continue; }
-    if (BREAKS.test(opt.ident ?? "") || BREAKS.test(opt.en ?? "") || BREAKS.test(opt.name ?? "")) { skip(opt.name, "breaks"); continue; }
+    if (opt.kind === "consumable") { skip(opt, "consumable"); continue; }
+    if (BREAKS.test(opt.ident ?? "") || BREAKS.test(opt.en ?? "") || BREAKS.test(opt.name ?? "")) { skip(opt, "breaks"); continue; }
     const tt = opt.target?.type ?? "";
     const aura = opt.target?.area?.type === "radius" && (tt === "" || tt === "ally" || tt === "self" || tt === "creature");
     const aimOf = (patch, heal) => {
@@ -397,13 +387,13 @@ function readUnit(u, ctx, side) {
         const made = trait.make(u, { ...opt, uses: opt.pool }, mates, ctx.rounds);
         if (made) push(opt, { ...made, pool: made.pool ?? opt.pool ?? null });
       } else if (opt.heal?.avg > 0) { /* лечение уже взято */ }
-      else if (effects.some((e) => e.unknown.length)) skip(opt.name, "unknown", [...new Set(effects.flatMap((e) => e.unknown))].slice(0, 3).join(", "));
-      else if (effects.some((e) => e.soft.length)) skip(opt.name, "soft", [...new Set(effects.flatMap((e) => e.soft))].join(", "));
-      else if (effects.some((e) => e.empty) || (opt.timing === "reaction" && !opt.dmg)) skip(opt.name, "noData");
+      else if (effects.some((e) => e.unknown.length)) skip(opt, "unknown", [...new Set(effects.flatMap((e) => e.unknown))].slice(0, 3).join(", "));
+      else if (effects.some((e) => e.soft.length)) skip(opt, "soft", [...new Set(effects.flatMap((e) => e.soft))].join(", "));
+      else if (effects.some((e) => e.empty) || (opt.timing === "reaction" && !opt.dmg)) skip(opt, "noData");
       continue;
     }
     const partial = [...new Set(effects.flatMap((e) => e.unknown))];
-    if (partial.length) skip(opt.name, "partly", partial.slice(0, 3).join(", "));
+    if (partial.length) skip(opt, "partly", partial.slice(0, 3).join(", "));
     const sets = isChoice(good) ? good.map((e) => [e]) : [good];
     const quirk = matchRule(QUIRKS, opt);
     const only = matchRule(ONLY, opt)?.types ?? null;
@@ -415,10 +405,14 @@ function readUnit(u, ctx, side) {
       const ring = opt.effects.find((e) => e.aura && set.some((x) => x.name === e.name))?.aura;
       const aim = ring ? (ring.disp < 0 ? "foes" : ring.self ? "allies" : "others") : aimOf(patch, false);
       const count = ring ? (aim === "foes" ? areaTargets({ type: "radius", size: ring.size }, ctx.other(side).length, false) : Infinity) : countOf(aim);
+      // Сколько держится сам эффект: у черт длительности часто нет, а у эффекта есть
+      const effRounds = Math.max(0, ...opt.effects.filter((e) => set.some((x) => x.name === e.name)).map((e) => Number(e.rounds) || 0));
       push(opt, {
         tag: sets.length > 1 ? `#${i}` : "", label: sets.length > 1 ? set[0].name : opt.name, aim, count, patch, only,
         // Выведенный из строя бросает спасбросок каждый ход, даже если в данных этого нет: так устроены почти все такие умения
-        repeat: !!patch.repeat || !!patch.incap, ...(patch.short || quirk?.rounds ? { rounds: Math.min(opt.rounds || 1, quirk?.rounds ?? 1) } : {})
+        repeat: !!patch.repeat || !!patch.incap, ...(patch.short || quirk?.rounds ? { rounds: Math.min(opt.rounds || 1, quirk?.rounds ?? 1) } : {}),
+        // Для боя по ходам: «Сон» и «Узор» спадают от урона, держатся, пока длится заклинание
+        wake: !!quirk?.rounds, span: opt.rounds || 0, effRounds
       });
     });
   }
@@ -508,9 +502,12 @@ function prepared(u, ctx, which = "w") {
       const k = a.at ?? (a.melee === false ? (a.spell ? "rsak" : "rwak") : (a.spell ? "msak" : "mwak"));
       return { ...a, toHit: a.toHit + m.atk[k], adv: anyOf(a.adv, m.adv), dis: anyOf(a.dis, m.dis), damage: m.dmg[k].length ? [...a.damage, ...m.dmg[k]] : a.damage };
     };
-    enemy = { ...u.enemy, items: u.enemy.items.map((i) => ({ ...i, acts: i.acts.map(tune) })), scale: (u.enemy.scale ?? 1) * (1 - m.incap) * (1 - busy), extra: anyOf(u.enemy.extra, m.extra) };
+    const again = (p) => ({ ...p, again: p.again.map((g) => ({ ...g, acts: g.acts.map(tune) })) });
+    // Концентрацию заняло содействие на другом заклинании: длящееся на ней в расчёте урона не участвует
+    const idle = (i) => !!(i.persist?.conc && u.concItem && u.concItem !== i.id);
+    enemy = { ...u.enemy, items: u.enemy.items.map((i) => ({ ...i, acts: i.acts.map(tune), ...(i.persist ? { persist: again(i.persist), idle: idle(i) } : {}) })), scale: (u.enemy.scale ?? 1) * (1 - m.incap) * (1 - busy), extra: anyOf(u.enemy.extra, m.extra) };
   }
-  const sig = `${u.kind}|${which}|${u.spent}|${JSON.stringify(m)}`;
+  const sig = `${u.kind}|${which}|${u.spent}|${u.concItem ?? ""}|${JSON.stringify(m)}`;
   let id = ctx.ids.get(sig);
   if (id === undefined) ctx.ids.set(sig, (id = ctx.ids.size + 1));
   return (u[slot] = { enemy, body, mods: m, id });
@@ -528,14 +525,26 @@ function pair(ctx, a, t) {
 }
 
 /** Урон стороны по другой: каждый бьёт всех поровну */
+/** То же, но площадь и несколько целей — суммой по всем, кого накроет: для урона стороны целиком */
+function pairWide(ctx, a, t, pool) {
+  if (!(pool > 1)) return pair(ctx, a, t);
+  const A = prepared(a, ctx), T = prepared(t, ctx);
+  if (!A.enemy) return 0;
+  const key = `${A.id}|${T.id}|${pool}`;
+  let v = ctx.memoWide.get(key);
+  if (v === undefined) ctx.memoWide.set(key, (v = enemySustained(A.enemy, T.body, ctx.rounds, { pool })));
+  return v;
+}
+
 function dealt(ctx, S, O) {
   const heads = O.reduce((n, o) => n + o.mult, 0);
   if (!heads) return 0;
+  const pool = Math.round(O.reduce((n, o) => n + (o.down ? 0 : o.mult), 0));
   let total = 0;
   for (const s of S) {
     if (s.down || !s.enemy) continue;
     let d = 0;
-    for (const o of O) d += o.mult * pair(ctx, s, o);
+    for (const o of O) d += o.mult * pairWide(ctx, s, o, pool);
     total += s.mult * d / heads;
   }
   return total;
@@ -702,9 +711,13 @@ function tryAbility(ctx, S, O, u, ab, before) {
   if (ab.pre) plan.pre = true;
   const targets = pickTargets(ctx, S, O, u, ab, plan);
   if (!targets.length) return null;
+  // Концентрация на содействии гасит длящееся заклинание на ней: выгода считается с этой потерей
+  const was = u.concItem;
+  if (ab.conc) { u.concItem = ab.item ?? ab.group; touch(u); }
   const undo = apply(ctx, S, u, ab, plan, targets);
   const gain = score(ctx, S) - before;
   undo();
+  if (ab.conc) { u.concItem = was; touch(u); }
   return { gain, plan, targets };
 }
 
@@ -720,7 +733,7 @@ function commit(ctx, S, u, ab, found) {
     const l = slotFor(u, ab.slot);
     if (l !== undefined && l !== null) u.slotsLeft[l] -= 1;
   }
-  if (ab.conc) u.conc = ab.id;
+  if (ab.conc) { u.conc = ab.id; u.concItem = ab.item ?? ab.group; touch(u); }
   if (ab.timing === "reaction") u.react += n;
   else if (plan.r > 0) {
     const lane = ab.timing === "bonus" ? "bonus" : "action";
@@ -734,6 +747,22 @@ function commit(ctx, S, u, ab, found) {
     conc: ab.conc, foes: ab.aim === "foes", heal: restored, temp: ab.temp, round: plan.r,
     chance: ab.aim === "foes" ? targets.reduce((s, x) => s + x.land, 0) / targets.length : 1, gain: found.gain
   });
+}
+
+/** Выключает чужого целиком (сон, удержание, изгнание) и применяется в бою действием или бонусным */
+const isControl = (ab) => ab.aim === "foes" && ab.patch?.incap > 0 && (ab.timing === "action" || ab.timing === "bonus") && !ab.pre && !ab.rider && !ab.heal;
+
+/** Умение для боя по ходам: кого, с каким спасброском, на сколько, что будет с целью */
+function controlOf(ab) {
+  const st = ab.patch.statuses ?? [];
+  return {
+    id: ab.id, item: ab.item, name: ab.label, timing: ab.timing, slot: ab.slot || 0, pool: ab.pool ?? null, conc: !!ab.conc, spell: !!ab.spell,
+    save: ab.save, toHit: ab.toHit ?? null, count: ab.count, only: ab.only ?? null, statuses: st,
+    rounds: ab.wake ? (ab.span || 10) : (ab.effRounds || ab.span || ab.rounds || 1), repeat: !!ab.repeat && !ab.wake, wake: !!ab.wake,
+    // Изгнанного нет на поле: по нему не бьют
+    gone: st.includes("ethereal") || /banish|изгнан/i.test(ab.label ?? ""),
+    patch: { grantAdv: ab.patch.grantAdv ?? 0, critMelee: ab.patch.critMelee ?? 0, saveAuto: ab.patch.saveAuto ?? null }
+  };
 }
 
 /** Жадный выбор с отложенной переоценкой: берём самое выгодное, пока от него есть прок */
@@ -820,7 +849,7 @@ export function planSupport(input) {
   const A = expand(input.A, "A"), B = expand(input.B, "B");
   const main = new Map();
   const ctx = {
-    rounds, A, B, memo: new Map(), ids: new Map(), log: [],
+    rounds, A, B, memo: new Map(), memoWide: new Map(), ids: new Map(), log: [],
     sideOf: (u) => (u.side === "A" ? A : B), other: (S) => (S === A ? B : A),
     mainItems: (u) => {
       if (!main.has(u.kind)) {
@@ -833,6 +862,11 @@ export function planSupport(input) {
   };
   for (const u of A) readUnit(u, ctx, A);
   for (const u of B) readUnit(u, ctx, B);
+  // Бой по ходам выключает поштучно: такие умения раскладка не размазывает, а отдаёт ему
+  if (input.discrete) for (const u of [...A, ...B]) {
+    u.controls = u.abilities.filter(isControl);
+    u.abilities = u.abilities.filter((ab) => !isControl(ab));
+  }
   const base = measure(ctx);
   if (input.enabled !== false) {
     if (input.quick) for (const u of [...A, ...B]) u.abilities = u.abilities.filter((ab) => ab.timing === "passive" || ab.timing === "reaction" || (ab.aim !== "foes" && !ab.conc && ab.rounds >= 600 && ab.timing !== "rider"));
@@ -856,7 +890,8 @@ export function planSupport(input) {
   const skipped = [];
   for (const u of [...A, ...B]) for (const s of u.skipped) {
     const k = `${u.side}|${u.kind}|${s.name}|${s.why}`;
-    if (seen.has(k)) continue;
+    // Длящийся урон и призыв считает розыгрыш боя: в «Не учтено» их нет
+    if (seen.has(k) || (s.item && (u.enemy?.items ?? []).some((i) => (i.persist || i.summon) && String(i.id).split("~")[0] === s.item))) continue;
     seen.add(k);
     skipped.push({ ...s, side: u.side });
   }
@@ -875,6 +910,14 @@ export function planSupport(input) {
     rounds, base, now, parts, factor: Math.max(0.4, Math.min(2.5, raw)), raw, log, skipped,
     heal: { A: A.reduce((n, u) => n + u.mult * u.heal, 0), B: B.reduce((n, u) => n + u.mult * u.heal, 0) },
     /** Существа вида с содействием: which = "w" — за бой, "w1" — к первому удару */
-    state: (side, key, which = "w") => kindState(ctx, (side === "A" ? kA : kB).get(key) ?? [], which)
+    state: (side, key, which = "w") => kindState(ctx, (side === "A" ? kA : kB).get(key) ?? [], which),
+    /** Что выключает чужих поштучно (только при discrete): для боя по ходам */
+    controls: (side, key) => ((side === "A" ? kA : kB).get(key)?.[0]?.controls ?? []).map(controlOf),
+    /** Сколько существ вида держат концентрацию на содействии и на чём: бой по ходам второй не наложит */
+    concOf: (side, key) => {
+      const list = (side === "A" ? kA : kB).get(key) ?? [];
+      const busy = list.filter((u) => u.conc);
+      return { share: list.length ? busy.length / list.length : 0, items: [...new Set(busy.map((u) => u.concItem).filter(Boolean))] };
+    }
   };
 }

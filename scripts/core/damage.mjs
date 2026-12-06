@@ -391,7 +391,7 @@ function onceDamage(enemy, target) {
 function mainOptions(enemy, target) {
   const byId = new Map(enemy.items.map((i) => [i.id, i]));
   const val = (i) => itemDamage(i, target);
-  const options = enemy.items.filter((i) => i.timing === "action").map((i) => ({ ...val(i), pool: i.pool }));
+  const options = enemy.items.filter((i) => i.timing === "action").map((i) => ({ ...val(i), pool: i.pool, persist: !!i.persist, item: i }));
   for (const r of enemy.multi?.routines ?? []) {
     let e = 0, f = 0, miss = 1;
     for (const s of r) {
@@ -438,9 +438,143 @@ export function enemyRound(enemy, target) {
   };
 }
 
-/** Урон существа за несколько раундов: ячейки и «раз в день» кончаются */
-export function enemySustained(enemy, target, rounds = 3) {
-  const { options, single, val } = mainOptions(enemy, target);
+/* ------------------------------- Ход по цели -------------------------------- */
+
+/** Сколько целей накроет область: мест никто не знает, берём осторожно */
+export function areaTargets(area, pool, aura = false) {
+  if (aura) return pool;
+  const s = Number(area?.size) || 0;
+  const t = area?.type ?? "";
+  if (t === "line" || t === "wall" || t === "ray") return Math.min(2, pool);
+  if (t === "cone") return Math.min(s <= 15 ? 2 : s <= 30 ? 3 : 4, pool);
+  return Math.min(s <= 10 ? 2 : s <= 20 ? 3 : 4, pool);
+}
+
+/**
+ * Предмет как удары для боя по ходам: n ударов, каждый с шансом p даёт hit, иначе miss.
+ * Ожидание то же, что у itemDamage; крит и довески на попадании сидят в hit.
+ * @returns {{n:number, p:number, hit:number, miss:number, attack:boolean, expected:number, area:object|null, targets:number}|null}
+ */
+export function itemStrikes(item, target) {
+  const main = item.acts.filter((a) => !a.rider);
+  let top = null;
+  for (const a of main) {
+    const v = activityDamage(a, target);
+    if (!top || v.expected > top.v.expected) top = { a, v };
+  }
+  if (!top || !(top.v.expected > 0)) return null;
+  const n = top.a.times > 1 ? top.a.times : 1;
+  const per = top.v.expected / n, full = top.v.full / n, p = top.v.p;
+  const area = top.a.area ?? null, targets = Math.max(1, top.a.targets || 1);
+  if (top.a.kind === "attack") {
+    let hit = p > 0 ? per / p : 0;
+    for (const r of item.acts.filter((x) => x.rider)) hit += activityDamage(r, target).expected;
+    return { n, p, hit, miss: 0, attack: true, expected: n * p * hit, area, targets };
+  }
+  const miss = p < 1 ? Math.max(0, (per - p * full) / (1 - p)) : 0;
+  return { n, p, hit: full, miss, attack: false, expected: n * per, area, targets };
+}
+
+const sumOf = (strikes) => strikes.reduce((n, s) => n + s.expected, 0);
+
+/**
+ * Что существо может сделать по цели за свой ход — для боя по ходам.
+ * main / bonus — варианты по убыванию ожидания (у части — запас pool), leg — легендарные за раунд,
+ * single — лучший одиночный удар оружием (лишняя атака от ускорения), once — довесок раз в ход при попадании.
+ * Вариант: {item, strikes, pool, expected, area, targets}; у длящегося ещё persist — {mode, rounds, conc, again: [{item, s}]}.
+ */
+export function turnMenu(enemy, target) {
+  const byId = new Map(enemy.items.map((i) => [i.id, i]));
+  const memo = new Map();
+  const S = (i) => {
+    if (!memo.has(i)) memo.set(i, itemStrikes(i, target));
+    return memo.get(i);
+  };
+  const one = (i) => {
+    const s = S(i);
+    if (i.persist?.mode === "summon") return i.summon ? { item: i, strikes: [], pool: i.pool ?? null, expected: 0, area: null, targets: 1, persist: { ...i.persist, again: [] }, summon: i.summon } : null;
+    if (i.persist) {
+      // Длящееся: сотворение — даже без урона сразу, потом бьёт само или за действие
+      const again = i.persist.again.map((g) => ({ item: g, s: S(g) })).filter((x) => x.s);
+      if (!again.length) return s ? { item: i, strikes: [s], pool: i.pool ?? null, expected: s.expected, area: s.area, targets: s.targets } : null;
+      return { item: i, strikes: s ? [s] : [], pool: i.pool ?? null, expected: s?.expected ?? 0, area: s?.area ?? null, targets: s?.targets ?? 1, persist: { ...i.persist, again } };
+    }
+    return s ? { item: i, strikes: [s], pool: i.pool ?? null, expected: s.expected, area: s.area, targets: s.targets } : null;
+  };
+  const main = enemy.items.filter((i) => i.timing === "action").map(one).filter(Boolean);
+  for (const r of enemy.multi?.routines ?? []) {
+    const strikes = [];
+    for (const st of r) {
+      const list = st.items.map((id) => byId.get(id)).filter(Boolean).map(S).filter(Boolean);
+      if (!list.length) continue;
+      const b = list.reduce((a, c) => (c.expected > a.expected ? c : a));
+      // Связка мультиатаки бьёт одну цель
+      strikes.push({ ...b, n: b.n * st.count, expected: b.expected * st.count, area: null, targets: 1 });
+    }
+    if (strikes.length) main.push({ strikes, pool: null, expected: sumOf(strikes), area: null, targets: 1 });
+  }
+  const bonus = enemy.items.filter((i) => i.timing === "bonus").map(one).filter(Boolean);
+  const byValue = (a, b) => b.expected - a.expected;
+  main.sort(byValue);
+  bonus.sort(byValue);
+  // Легендарные: очки на самое выгодное за раунд, как в enemyRound
+  let leg = [];
+  if (enemy.legendary) {
+    const list = enemy.items.filter((i) => i.timing === "legendary").map((i) => ({ s: S(i), cost: Math.max(1, i.cost || 1) })).filter((x) => x.s);
+    const dp = [{ v: 0, picks: [] }];
+    for (let k = 1; k <= enemy.legendary; k++) {
+      dp[k] = dp[k - 1];
+      for (const o of list) if (o.cost <= k && dp[k - o.cost].v + o.s.expected > dp[k].v) dp[k] = { v: dp[k - o.cost].v + o.s.expected, picks: [...dp[k - o.cost].picks, o.s] };
+    }
+    leg = dp[enemy.legendary].picks.map((s) => ({ ...s, area: null, targets: 1 }));
+  }
+  const weapons = enemy.items.filter((i) => i.timing === "action" && i.weapon && !i.persist).map(S).filter((s) => s?.attack);
+  const single = weapons.length ? weapons.reduce((a, c) => (c.expected > a.expected ? c : a)) : null;
+  return { main, bonus, leg, single, once: onceDamage(enemy, target), scale: enemy.scale ?? 1, extra: enemy.extra ?? 0 };
+}
+
+/** Скольких накрывает умение, когда вокруг pool целей; repeat — зона, что держится: из неё выходят */
+function spreadOf(item, pool, repeat = false) {
+  if (!(pool > 1)) return 1;
+  const a = item.acts.find((x) => !x.rider && (x.area || x.targets > 1));
+  if (!a) return 1;
+  if (!a.area) return Math.min(a.targets, pool);
+  const n = areaTargets(a.area, pool);
+  return repeat && a.area.type !== "radius" ? Math.max(1, n - 1) : n;
+}
+
+/**
+ * Длящиеся за бой из rounds раундов: первый удар и повторы, за вычетом того, что заняло бы их место.
+ * Концентрация одна — все длящиеся на ней делят один запас. idle — концентрацию заняло содействие
+ */
+function persistOptions(enemy, target, rounds, free, pool = 1) {
+  const out = [];
+  for (const i of enemy.items) {
+    if (!i.persist || i.idle || !(i.timing === "action" || i.timing === "bonus")) continue;
+    if (i.pool && !(i.pool.n > 0)) continue;
+    const p = i.persist;
+    if (p.mode === "summon") {
+      // Призванные бьют сами с того же раунда
+      const per = i.summon ? i.summon.count * enemyRound({ ...i.summon.enemy, scale: 1 }, target).expected : 0;
+      out.push({ timing: i.timing, pool: { key: p.conc ? "persist.conc" : `persist.${i.id}`, n: 1 }, v: per * Math.min(rounds, p.rounds) * (p.conc ? 0.8 : 1) });
+      continue;
+    }
+    const first = i.acts.length ? itemDamage(i, target).expected * spreadOf(i, pool) : 0;
+    const again = p.again.map((g) => itemDamage(g, target).expected * spreadOf(g, pool, p.mode === "auto"));
+    const per = p.mode === "auto" ? again.reduce((n, x) => n + x, 0) : Math.max(0, Math.max(0, ...again) - (p.mode === "bonus" ? free.bonus : free.main));
+    const later = Math.max(0, Math.min(rounds, p.rounds) - (p.mode === "auto" && !i.acts.length ? 0 : 1));
+    out.push({ timing: i.timing, pool: { key: p.conc ? "persist.conc" : `persist.${i.id}`, n: 1 }, v: first + per * later * (p.conc ? 0.8 : 1) });
+  }
+  return out;
+}
+
+/**
+ * Урон существа за несколько раундов: ячейки и «раз в день» кончаются.
+ * pool — сколько вокруг целей: площадь и несколько целей считаются суммой по всем (для урона стороны целиком)
+ */
+export function enemySustained(enemy, target, rounds = 3, { pool = 1 } = {}) {
+  const { options: all, single, val } = mainOptions(enemy, target);
+  const options = all.filter((o) => !o.persist);
   const once = onceDamage(enemy, target);
   const spend = (list) => {
     const left = new Map();
@@ -459,8 +593,12 @@ export function enemySustained(enemy, target, rounds = 3) {
     }
     return total;
   };
-  const main = spend(options.map((o) => ({ pool: o.pool, v: o.expected + o.any * once })));
-  const bonus = spend(enemy.items.filter((i) => i.timing === "bonus").map((i) => ({ pool: i.pool, v: val(i).expected })));
+  const bonusList = enemy.items.filter((i) => i.timing === "bonus" && !i.persist).map((i) => ({ pool: i.pool, v: val(i).expected * spreadOf(i, pool) }));
+  const free = (list) => list.reduce((n, o) => (o.pool ? n : Math.max(n, o.v)), 0);
+  const mainList = options.map((o) => ({ pool: o.pool, v: o.expected * (o.item ? spreadOf(o.item, pool) : 1) + o.any * once }));
+  const persist = persistOptions(enemy, target, rounds, { main: free(mainList), bonus: free(bonusList) }, pool);
+  const main = spend([...mainList, ...persist.filter((o) => o.timing === "action")]);
+  const bonus = spend([...bonusList, ...persist.filter((o) => o.timing === "bonus")]);
   const only = { ...enemy, items: enemy.items.filter((i) => i.timing === "legendary"), multi: null, scale: 1, extra: 0, once: null };
   const total = main + bonus + rounds * enemyRound(only, target).expected + rounds * (enemy.extra ?? 0) * single.expected;
   return total * (enemy.scale ?? 1);

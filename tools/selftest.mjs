@@ -2,7 +2,8 @@
 import { partyThresholds, rate, xpForCr, multiplier2014, targetWindow, BUDGET_2024, TARGETS } from "../scripts/core/difficulty.mjs";
 import { readiness, partyReadiness, blendWeights } from "../scripts/core/readiness.mjs";
 import { mergeTuning, CLASS_WEIGHTS, CLASS_DIE, DIE_WEIGHTS, PROGRESSION_WEIGHTS } from "../scripts/core/defaults.mjs";
-import { averageFormula, parseMultiattack, hitChance, saveChance, failChance, activityDamage, itemDamage, enemyRound, oneShotCheck, projectileCount, enemySustained, allyShare, feudShare } from "../scripts/core/damage.mjs";
+import { averageFormula, parseMultiattack, hitChance, saveChance, failChance, activityDamage, itemDamage, enemyRound, oneShotCheck, projectileCount, enemySustained, allyShare, feudShare, itemStrikes, turnMenu, areaTargets } from "../scripts/core/damage.mjs";
+import { simulate, battleRating, place, targetBand } from "../scripts/core/battle.mjs";
 import { planSupport, readEffect } from "../scripts/core/support.mjs";
 import { campOf, standOf, isHostile, uniqueKeys, packSides, unpackSides } from "../scripts/core/sides.mjs";
 import { dedupeKey, splitName, isGood, isProper } from "../scripts/core/names.mjs";
@@ -531,6 +532,166 @@ ok(rep2 && rep2.cr !== 4, "исключённых не предлагает", re
   const grow = packSides([{ uuid: "orc", qty: 4 }, { uuid: "elf", qty: 2, side: "ally" }], "none");
   eq(norm(unpackSides([{ uuid: "orc", qty: 4 }, { uuid: "elf", qty: 4 }], { stand: "none", second: grow.second, solo: grow.solo }).list), ["elf|4|ally|false", "orc|4|foe|false"], "ГМ прибавил существ второго лагеря — они в нём и остаются");
   eq(norm(unpackSides([{ uuid: "a", qty: 8 }], { stand: "none", second: [{ uuid: "a", qty: 3, solo: false }], solo: [] }).list), ["a|3|ally|false", "a|5|foe|false"], "вид в обоих лагерях: прибавка идёт к «Одним»");
+}
+
+/* --- Бой по ходам --- */
+{
+  const atk = (dice, flat, toHit, extra = {}) => ({ kind: "attack", toHit, damage: [{ dice, flat, types: ["slashing"] }], ...extra });
+  const body = (hp, ac, saves = {}) => ({ hp, hpNow: hp, ac, saves, dr: [], di: [], dv: [] });
+  const fb = (n) => ({ id: "fb", timing: "action", acts: [{ kind: "save", ability: "dex", dc: 14, onSave: "half", area: { type: "sphere", size: 20 }, damage: [{ dice: 28, flat: 0, types: ["fire"] }] }], pool: { key: "slot.spell3", n } });
+  const fighter = { items: [{ id: "ls", timing: "action", weapon: true, acts: [atk(4.5, 4, 7)] }], multi: { routines: [[{ count: 2, items: ["ls"] }]] }, legendary: 0 };
+  const rogue = { items: [{ id: "ss", timing: "action", weapon: true, acts: [atk(3.5, 4, 7)] }], multi: null, legendary: 0, once: [{ damage: [{ dice: 10.5, flat: 0, types: [] }] }] };
+  const wizard = (n = 2) => ({ items: [{ id: "bolt", timing: "action", acts: [atk(11, 0, 7)] }, fb(n)], multi: null, legendary: 0 });
+  const pc = (key, enemy, hp, ac) => ({ key, name: key, side: "A", pc: true, qty: 1, hp, max: hp, enemy, body: body(hp, ac, { dex: 2, wis: 1, con: 2 }) });
+  const heroes = (w = wizard()) => [pc("f", fighter, 44, 18), pc("r", rogue, 33, 15), pc("w", w, 27, 12)];
+  const ogre = { items: [{ id: "gc", timing: "action", weapon: true, acts: [atk(13, 4, 6)] }], multi: null, legendary: 0 };
+  const goblin = { items: [{ id: "sc", timing: "action", weapon: true, acts: [atk(3.5, 2, 4)] }], multi: null, legendary: 0 };
+  const foe = (key, qty, enemy, hp, ac, extra = {}) => ({ key, name: key, side: "B", qty, hp, max: hp, enemy, body: body(hp, ac, { dex: 1, con: 3 }), ...extra });
+  const sim = (units, o = {}) => simulate({ units, runs: 300, ...o });
+
+  const s1 = sim([...heroes(), foe("o", 2, ogre, 59, 11)]);
+  eq(sim([...heroes(), foe("o", 2, ogre, 59, 11)]), s1, "бой по ходам: один и тот же бой — один и тот же ответ");
+  ok(s1.win + s1.lose + s1.stall > 0.999 && s1.rounds >= 1, "исходы складываются в целое", s1);
+  const g1 = sim([...heroes(), foe("g", 1, goblin, 7, 15)]);
+  ok(g1.win === 1 && g1.down === 0 && battleRating(g1).label === "low", "один гоблин против трёх героев — низкая", g1);
+  eq(g1.slots, 0, "на почти безопасный бой ячейки не тратят");
+  const huge = sim([...heroes(), foe("o", 8, ogre, 59, 11)]);
+  ok(huge.lose > 0.9 && battleRating(huge).label === "extreme" && battleRating(huge, "2014").label === "deadly", "восемь огров — отряд проигрывает", huge);
+  const d2 = battleRating(s1).danger, d3 = battleRating(sim([...heroes(), foe("o", 3, ogre, 59, 11)])).danger;
+  ok(d3 > d2, "третий огр делает бой тяжелее", [d2, d3]);
+  // Огненный шар накрывает нескольких: гоблины кончаются быстрее
+  const many = [foe("g", 8, goblin, 12, 13)];
+  const withFire = sim([...heroes(wizard(2)), ...many]), noFire = sim([...heroes(wizard(0)), ...many]);
+  ok(withFire.rounds < noFire.rounds && withFire.lost < noFire.lost, "заклинание по площади бьёт нескольких", [withFire.rounds, noFire.rounds]);
+  // Лечение отряда
+  const healed = sim([...heroes(), foe("o", 2, ogre, 59, 11)], { heal: { A: 60 }, plannedRounds: 3 });
+  ok(healed.lost < s1.lost && healed.down <= s1.down, "лечение сберегает хиты", [healed.lost, s1.lost]);
+  // Лагеря при «ни за кого» бьют и друг друга
+  const camps = sim([...heroes(), foe("o", 2, ogre, 59, 11, { camp: "foe" }), foe("o2", 2, ogre, 59, 11, { camp: "ally" })]);
+  const block = sim([...heroes(), foe("o", 4, ogre, 59, 11)]);
+  ok(camps.lost < block.lost, "два лагеря дерутся и между собой — отряду легче, чем против всех вместе", [camps.lost, block.lost]);
+  // Союзник за отряд
+  const helped = sim([...heroes(), { ...foe("o", 1, ogre, 59, 11), key: "friend", side: "A" }, foe("o", 2, ogre, 59, 11)]);
+  ok(helped.lost < s1.lost, "союзник берёт часть ударов на себя", [helped.lost, s1.lost]);
+  // Перезарядка: дыхание возвращается
+  const breath = (recharge) => ({ items: [{ id: "bite", timing: "action", weapon: true, acts: [atk(5.5, 4, 6)] }, { id: "br", timing: "action", acts: [{ kind: "save", ability: "dex", dc: 13, onSave: "half", area: { type: "cone", size: 15 }, damage: [{ dice: 22, flat: 0, types: ["fire"] }] }], pool: { key: "br", n: 1, recharge } }], multi: null, legendary: 0 });
+  const r0 = sim([...heroes(), foe("d", 1, breath(0), 75, 17)]), r1 = sim([...heroes(), foe("d", 1, breath(1 / 3), 75, 17)]);
+  ok(r1.lost > r0.lost, "перезарядка 5–6 возвращает дыхание", [r1.lost, r0.lost]);
+  eq(simulate({ units: heroes(), runs: 10 }), null, "врагов нет — считать нечего");
+  // Ход по цели: удары складываются в то же ожидание, что и у прежнего расчёта
+  const tgt = body(30, 15, { dex: 2 });
+  const ogreItem = ogre.items[0], fbItem = fb(1);
+  is(itemStrikes(ogreItem, tgt).expected, itemDamage(ogreItem, tgt).expected, "удары огра — то же ожидание", 1e-9);
+  is(itemStrikes(fbItem, tgt).expected, itemDamage(fbItem, tgt).expected, "огненный шар — то же ожидание", 1e-9);
+  const tm = turnMenu(fighter, tgt);
+  is(tm.main[0].expected, enemyRound(fighter, tgt).expected, "связка мультиатаки — то же ожидание за ход", 1e-9);
+  eq(areaTargets({ type: "sphere", size: 20 }, 6), 3, "шар 20 футов накрывает троих");
+  // Шкала
+  is(place(0.2, [0.2, 0.45, 0.7]), 1, "граница ступени — начало следующей");
+  is(place(0.1, [0.2, 0.45, 0.7]), 0.5, "середина первой ступени");
+  is(place(0.95, [0.2, 0.45, 0.7]), 4, "далеко за последней границей — потолок");
+  const mixed = battleRating({ lost: 0.1, down: 0.6, lose: 0 });
+  eq([mixed.label, mixed.by], ["high", "down"], "ступень — по худшему из трёх");
+  eq(battleRating({ lost: 0.2, down: 0.97, lose: 0 }).label, "high", "кто-то падает почти всегда, но отряд побеждает — высокая, не выше");
+  eq(battleRating({ lost: 0.1, down: 0.6, lose: 0 }, "2014").label, "deadly", "2014: смертельная начинается там, где высокая 2024");
+  eq(battleRating({ lost: 0.03, down: 0, lose: 0 }, "2014").label, "trivial", "2014: почти даром — тривиальная");
+  eq([targetBand("moderate"), targetBand("deadly", "2014").min], [{ min: 1, max: 2, aim: 1.5 }, 4], "окно подбора по шкале боя");
+
+  // Площадь бьёт всех, кого накрыла: шар по трём болванам кончает бой за раунд
+  const sure = (dice, extra = {}) => ({ kind: "save", ability: "dex", dc: 40, onSave: "none", damage: [{ dice, flat: 0, types: ["fire"] }], ...extra });
+  // Болваны бьют ощутимо, иначе ячейки берегут
+  const poke = { items: [{ id: "p", timing: "action", weapon: true, acts: [atk(0, 6, 40)] }], multi: null, legendary: 0 };
+  const caster = (items, con = 20, hp = 120) => ({ key: "c", name: "c", side: "A", pc: true, qty: 1, hp, max: hp, enemy: { items, multi: null, legendary: 0 }, body: body(hp, 10, { con, dex: 0 }) });
+  const dummies = (n = 3, hp = 25, enemy = poke) => foe("d", n, enemy, hp, 10, { body: body(hp, 10, { dex: -10 }) });
+  const fireball = { id: "fb", timing: "action", acts: [sure(30, { area: { type: "sphere", size: 20 } })], pool: { key: "slot.spell3", n: 1 } };
+  const one = sim([caster([fireball, { id: "a", timing: "action", weapon: true, acts: [atk(0, 1, 30)] }]), dummies()]);
+  ok(one.win === 1 && one.rounds === 1, "огненный шар бьёт всех троих сразу", one);
+  // Длящееся: «Призрачные стражи» — сотворение без удара, потом бьют сами каждый раунд, всех рядом
+  const weak = { id: "a", timing: "action", weapon: true, acts: [atk(0, 1, 30)] };
+  const guardians = (conc = true) => ({
+    id: "sg", name: "sg", timing: "action", acts: [], pool: { key: "slot.spell3", n: 1 },
+    persist: { mode: "auto", rounds: 10, conc, again: [{ id: "sg~0", timing: "auto", acts: [sure(10, { area: { type: "radius", size: 15 } })], pool: null }] }
+  });
+  const sg = sim([caster([guardians(), weak]), dummies()]);
+  ok(sg.win === 1 && sg.rounds <= 3.01, "стражи бьют каждый раунд, пока держится концентрация", sg);
+  eq(sg.slots, 1, "стражи — одна ячейка на весь бой");
+  const oneShot = { ...guardians(), acts: guardians().persist.again[0].acts, persist: undefined };
+  ok(sim([caster([oneShot, weak]), dummies()]).rounds > sg.rounds + 2, "разово то же заклинание кончает бой куда дольше");
+  // Концентрация срывается от урона: слабый спасбросок Телосложения — стражи держатся хуже
+  const biter = { items: [{ id: "b", timing: "action", weapon: true, acts: [atk(0, 15, 40)] }], multi: null, legendary: 0 };
+  const held = sim([caster([guardians(), weak], 20, 300), dummies(3, 25, biter)]), broke = sim([caster([guardians(), weak], -5, 300), dummies(3, 25, biter)]);
+  ok(broke.rounds > held.rounds, "сорванная концентрация затягивает бой", [broke.rounds, held.rounds]);
+  // Концентрация уже занята содействием на другом заклинании — стражей не будет
+  const busy = sim([{ ...caster([guardians(), weak]), conc: { share: 1, items: ["bless"] } }, dummies()]);
+  ok(busy.rounds > sg.rounds + 2, "концентрация занята содействием — второе заклинание на ней не держат", busy.rounds);
+  const same = sim([{ ...caster([guardians(), weak]), conc: { share: 1, items: ["sg"] } }, dummies()]);
+  eq(same.rounds, sg.rounds, "содействие держит то же заклинание — бьёт и оно");
+  // Повтор бонусным («Ведьмин снаряд»): первый удар действием, дальше бонусным, ячейка одна
+  const bolt = {
+    id: "wb", name: "wb", timing: "action", acts: [atk(0, 12, 30, { spell: true })], pool: { key: "slot.spell1", n: 1 },
+    persist: { mode: "bonus", rounds: 10, conc: true, again: [{ id: "wb~0", timing: "bonus", acts: [{ kind: "damage", damage: [{ dice: 0, flat: 6, types: ["lightning"] }] }], pool: null }] }
+  };
+  const wb = sim([caster([bolt, weak]), dummies(1, 40, biter)]);
+  ok(wb.win === 1 && wb.rounds <= 6.01 && wb.slots === 1, "снаряд бьёт бонусным каждый ход за одну ячейку", wb);
+  // Сотворение бонусным, удар действием тем же ходом («Огненный клинок»)
+  const blade = {
+    id: "fbl", name: "fbl", timing: "bonus", acts: [], pool: { key: "slot.spell2", n: 1 },
+    persist: { mode: "action", rounds: 100, conc: true, again: [{ id: "fbl~0", timing: "action", acts: [atk(0, 10, 30, { spell: true })], pool: null }] }
+  };
+  const fbl = sim([caster([blade, weak]), dummies(1, 20, biter)]);
+  ok(fbl.win === 1 && fbl.rounds < 2.5, "клинок призывают бонусным и бьют им тем же ходом", fbl);
+  // Призыв: существо встаёт на сторону заклинателя, бьёт само и принимает удары
+  const fey = (conc = true, n = 1, hit = 10) => ({
+    id: "sf", name: "sf", timing: "action", acts: [], pool: { key: "slot.spell3", n },
+    persist: { mode: "summon", rounds: 600, conc, again: [] },
+    summon: { key: "sf@3", name: "fey", count: 1, enemy: { items: [{ id: "sw", timing: "action", weapon: true, acts: [atk(0, hit, 30)] }], multi: null, legendary: 0 }, body: body(40, 15, { con: 2 }) }
+  });
+  const tm3 = turnMenu({ items: [fey(), weak], multi: null, legendary: 0 }, tgt);
+  ok(tm3.main.some((o) => o.summon?.name === "fey"), "призыв — вариант хода", tm3.main.length);
+  const alone = sim([caster([weak]), dummies(1, 30, biter)]), withFey = sim([caster([fey(), weak]), dummies(1, 30, biter)]);
+  ok(withFey.win > 0.7 && alone.win === 0 && withFey.lost < alone.lost, "призванный бьёт и принимает удары на себя", [withFey.win, alone.win, withFey.lost, alone.lost]);
+  eq(withFey.used.map((x) => [x.name, x.n]), [["sf", 1]], "призыв — одно сотворение за бой");
+  ok(withFey.fell.length === 1 && !withFey.fell.some((f) => f.name === "fey"), "призванный не идёт в сводку отряда", withFey.fell);
+  // Сорванная концентрация — призванный исчезает
+  const feyHeld = sim([caster([fey(true, 1, 30), weak], 20, 300), dummies(3, 40, biter)]), feyBroke = sim([caster([fey(true, 1, 30), weak], -5, 300), dummies(3, 40, biter)]);
+  ok(feyBroke.win < feyHeld.win - 0.3, "концентрация сорвана — призванного нет", [feyBroke.win, feyHeld.win]);
+  // Меню хода: у площадного удара есть предмет, у длящегося — повторы по цели
+  const tm2 = turnMenu({ items: [fireball, guardians()], multi: null, legendary: 0 }, tgt);
+  ok(tm2.main.every((o) => o.item) && tm2.main.find((o) => o.persist)?.persist.again[0].s.expected > 0, "варианты хода знают свой предмет и повторы", tm2.main.length);
+  // Контроль поштучно: удержание, сон, изгнание
+  const ctl = (extra = {}) => ({
+    id: "hp", item: "hp", name: "hp", timing: "action", slot: 2, pool: null, conc: true, spell: true, save: { ability: "wis", dc: 40 }, toHit: null,
+    count: 1, only: null, statuses: ["paralyzed"], rounds: 10, repeat: true, wake: false, gone: false,
+    patch: { grantAdv: 1, critMelee: 1, saveAuto: { str: 1, dex: 1 } }, ...extra
+  });
+  const sword = { id: "sw", timing: "action", weapon: true, acts: [atk(0, 8, 30)] };
+  const ctlCaster = (c, con = 20, slots = { 2: 1 }, weapon = sword) => ({ ...caster([weapon], con, 120), controls: c ? [c] : [], slots });
+  const free1 = sim([ctlCaster(null), dummies(1, 40, biter)]), hold1 = sim([ctlCaster(ctl()), dummies(1, 40, biter)]);
+  ok(hold1.lost < free1.lost / 3 && hold1.win === 1, "удержанный враг не бьёт, по нему — криты", [hold1.lost, free1.lost]);
+  eq(hold1.used.map((x) => [x.name, x.n]), [["hp", 1]], "удержание — одна ячейка, держится концентрацией");
+  eq(sim([ctlCaster(ctl(), 20, {}), dummies(1, 40, biter)]).used, [], "без ячейки удержания нет");
+  const immune = sim([ctlCaster(ctl()), { ...dummies(1, 40, biter), body: { ...body(40, 10, { dex: -10 }), ci: ["paralyzed"] } }]);
+  eq(immune.used, [], "на невосприимчивого не тратят");
+  const legend = sim([ctlCaster(ctl()), { ...dummies(1, 40, biter), body: { ...body(40, 10, { dex: -10 }), legRes: 3 } }]);
+  ok(legend.lost > hold1.lost * 2, "легендарная устойчивость сбрасывает удержание", [legend.lost, hold1.lost]);
+  // Повторный спасбросок в конце хода: каждый четвёртый спасается — держится заметно меньше
+  const half = sim([ctlCaster(ctl({ save: { ability: "wis", dc: 16 } })), dummies(1, 40, biter)]);
+  ok(half.lost > hold1.lost && half.lost < free1.lost, "повторный спасбросок освобождает", [hold1.lost, half.lost, free1.lost]);
+  // Сорванная концентрация отпускает удержанного: второй враг бьёт заклинателя
+  const two = (con) => sim([ctlCaster(ctl(), con), dummies(2, 40, biter)]);
+  ok(two(-5).lost > two(20).lost, "концентрация сорвана — удержанный свободен", [two(-5).lost, two(20).lost]);
+  // Сон: всех сразу, но урон будит — отряд сперва бьёт неспящих, а спящий без пробуждения держится дольше
+  const sleep = (wake) => ctl({ id: "sl", item: "sl", name: "sl", conc: false, repeat: false, wake, count: Infinity, rounds: 10, statuses: ["unconscious"] });
+  const heavy = { id: "sw", timing: "action", weapon: true, acts: [atk(0, 15, 30)] };
+  const s3 = sim([ctlCaster(sleep(true), 20, { 2: 1 }, heavy), dummies(3, 60, biter)]), deep = sim([ctlCaster(sleep(false), 20, { 2: 1 }, heavy), dummies(3, 60, biter)]);
+  const awake3 = sim([ctlCaster(null, 20, { 2: 1 }, heavy), dummies(3, 60, biter)]);
+  ok(s3.lost < awake3.lost && deep.lost < s3.lost, "сон выключает всех, урон будит", [deep.lost, s3.lost, awake3.lost]);
+  // Изгнание: цели нет на поле, но победой это не считается — заклинание кончится, и она вернётся
+  const banish = ctl({ id: "bn", item: "bn", name: "bn", save: { ability: "cha", dc: 40 }, repeat: false, gone: true, statuses: ["incapacitated"] });
+  const ban = sim([ctlCaster(banish), dummies(1, 40, biter)]);
+  ok(ban.rounds > 10 && ban.win > 0.9, "изгнанный возвращается, когда заклинание кончается", ban);
+  const ban2 = sim([ctlCaster(banish), dummies(2, 40, biter)]), free2 = sim([ctlCaster(null), dummies(2, 40, biter)]);
+  ok(ban2.lost < free2.lost, "изгнание одного из двух облегчает бой", [ban2.lost, free2.lost]);
 }
 
 console.log(`Пройдено ${passed}, провалов ${failed}`);

@@ -340,5 +340,18 @@
   "encounter-mechanics.Battle.XPFeud": "{xp} − {n} for their own fight",
   "encounter-mechanics.Pick.Versus": "against them: {list}",
   "encounter-mechanics.Warnings.NoStand": "The party hasn’t joined a side: drop the creature onto one of the sides.",
-  "encounter-mechanics.Sup.Feud": "The party joins neither side: each helps only its own, and their attacks on each other are not counted here."
+  "encounter-mechanics.Sup.Feud": "The party joins neither side: each helps only its own, and their attacks on each other are not counted here.",
+  "encounter-mechanics.Verdict.Win": "Victory in {win}% of fights, about {rounds} {roundsWord}",
+  "encounter-mechanics.Verdict.Rounds": "rounds",
+  "encounter-mechanics.Verdict.RoundsMany": "rounds",
+  "encounter-mechanics.Verdict.Lost": "The party loses about {lost}% of its hit points",
+  "encounter-mechanics.Verdict.Slots": "spends {slots}% of spell slots",
+  "encounter-mechanics.Verdict.Down": "Someone drops in {down}% of fights",
+  "encounter-mechanics.Verdict.NoDown": "Nobody drops",
+  "encounter-mechanics.Verdict.Lose": "The party loses {lose}% of fights",
+  "encounter-mechanics.Verdict.Decided": "this set the difficulty",
+  "encounter-mechanics.Verdict.ByXP": "By XP (DMG)",
+  "encounter-mechanics.Verdict.Tip": "The fight is played out {runs} times turn by turn: attacks, spells, control, summons, support. The difficulty is the worst of three: hit points lost, someone drops, defeat.",
+  "encounter-mechanics.Pick.InfoBattle": "{label} · victory {win}% · {xp} XP",
+  "encounter-mechanics.Verdict.Stall": "Still undecided after {rounds} rounds in {stall}% of fights"
 }

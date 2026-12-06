@@ -340,5 +340,18 @@
   "encounter-mechanics.Battle.XPFeud": "{xp} − {n} за их схватку",
   "encounter-mechanics.Pick.Versus": "против них: {list}",
   "encounter-mechanics.Warnings.NoStand": "Отряд не выбрал сторону: перетащите существо к одной из сторон.",
-  "encounter-mechanics.Sup.Feud": "Отряд не выбрал сторону: каждая помогает только своим, а их удары друг по другу здесь не учитываются."
+  "encounter-mechanics.Sup.Feud": "Отряд не выбрал сторону: каждая помогает только своим, а их удары друг по другу здесь не учитываются.",
+  "encounter-mechanics.Verdict.Win": "Победа в {win} % боёв, около {rounds} {roundsWord}",
+  "encounter-mechanics.Verdict.Rounds": "раунда",
+  "encounter-mechanics.Verdict.RoundsMany": "раундов",
+  "encounter-mechanics.Verdict.Lost": "Отряд теряет около {lost} % хитов",
+  "encounter-mechanics.Verdict.Slots": "тратит {slots} % ячеек",
+  "encounter-mechanics.Verdict.Down": "Кто-то падает в {down} % боёв",
+  "encounter-mechanics.Verdict.NoDown": "Никто не падает",
+  "encounter-mechanics.Verdict.Lose": "Отряд проигрывает в {lose} % боёв",
+  "encounter-mechanics.Verdict.Decided": "это и решило ступень",
+  "encounter-mechanics.Verdict.ByXP": "По опыту (DMG)",
+  "encounter-mechanics.Verdict.Tip": "Бой разыгран {runs} раз ход за ходом: удары, заклинания, контроль, призыв, содействие. Ступень — по худшему из трёх: потерянные хиты, кто-то падает, поражение.",
+  "encounter-mechanics.Pick.InfoBattle": "{label} · победа {win} % · {xp} опыта",
+  "encounter-mechanics.Verdict.Stall": "Не решён и за {rounds} раундов в {stall} % боёв"
 }

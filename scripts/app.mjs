@@ -9,11 +9,12 @@ import {
   shedBodies, spawnBodies, advanceAllBodies, returnAdjacentBodies, rollShedCount, createDefaultBodyActor,
   resetBoss, setRefresh
 } from "./body-cluster.mjs";
-import { BUDGET_2024, LABELS, partyThresholds, rate, targetWindow, TARGETS } from "./core/difficulty.mjs";
+import { BUDGET_2024, LABELS, partyThresholds, rate, TARGETS } from "./core/difficulty.mjs";
 import { readiness, partyReadiness, classWeights } from "./core/readiness.mjs";
 import { CLASS_WEIGHTS, CLASS_DIE, PROGRESSION_WEIGHTS, CONDITION_FACTORS, DEFAULT_TUNING } from "./core/defaults.mjs";
 import { oneShotCheck, allyShare, feudShare, FIGHT_ROUNDS } from "./core/damage.mjs";
 import { planSupport } from "./core/support.mjs";
+import { simulate, battleRating, targetBand, MAX_ROUNDS } from "./core/battle.mjs";
 import { campOf, standOf, isHostile, uniqueKeys } from "./core/sides.mjs";
 import { filterEntries } from "./core/library.mjs";
 import { buildVariants, buildVsVariants, replacementFor, COMPOSITIONS } from "./core/builder.mjs";
@@ -104,6 +105,7 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
   #popOpen = false;
   #fighters = new Map();
   #planMemo = null;
+  #battleMemo = null;
   #saveDraft = foundry.utils.debounce(() => Store.save("draft", this.#draft), 400);
 
   static open(tab) {
@@ -177,8 +179,8 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
    * foes, allies: [{uuid, key, camp, name, qty, enemy}] — снимки уже прочитаны.
    * Отряд ни за кого — оба лагеря в B, но каждый помогает только своим.
    */
-  #units(party, foes, allies = []) {
-    const full = this.draft.basis === "full";
+  #units(party, foes, allies = [], basis = this.draft.basis) {
+    const full = basis === "full";
     const tune = (snap, now) => ({
       support: (snap?.support ?? []).map((o) => (o.pool ? { ...o, pool: { key: o.pool.key, n: now ? o.pool.now ?? o.pool.n : o.pool.n } } : o)),
       traits: (snap?.traits ?? []).map((t) => (t.uses ? { ...t, uses: { key: t.uses.key, n: now ? t.uses.now : t.uses.n } } : t)),
@@ -205,15 +207,55 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
     })));
   }
 
-  /** Содействие для того, что сейчас в окне. Пока отряд, враги и веса те же, расчёт не повторяем: окно перерисовывается и по пустякам */
-  async #planNow(party, foes, allies) {
+  /** Что сейчас в окне: пока отряд, враги и веса те же, расчёты не повторяем — окно перерисовывается и по пустякам */
+  #nowKey(party) {
     const d = this.draft;
-    const key = JSON.stringify([
-      d.basis, d.support, this.#stand(), Store.tuning().supportWeight, party.map((p) => this.#fighters.get(p.uuid)?.stamp),
+    return JSON.stringify([
+      d.basis, d.support, this.#stand(), Store.tuning().supportWeight, party.map((p) => [p.uuid, this.#fighters.get(p.uuid)?.stamp, p.hp.value, p.hp.temp]),
       d.foes.map((f) => [f.uuid, f.qty, f.side, !!f.solo, worldStamp(f.uuid)])
     ]);
+  }
+
+  /** Содействие для того, что сейчас в окне */
+  async #planNow(party, foes, allies) {
+    const key = this.#nowKey(party);
     if (this.#planMemo?.key !== key) this.#planMemo = { key, plan: await this.#plan(party, foes, allies) };
     return this.#planMemo.plan;
+  }
+
+  /** Бой по ходам для того, что сейчас в окне; basis — отряд «сейчас» или «в полной силе» */
+  async #battleNow(party, foes, allies, basis = this.draft.basis) {
+    const key = `${this.#nowKey(party)}|${this.draft.rules}|${basis}`;
+    const memo = (this.#battleMemo ??= new Map());
+    if (!memo.has(key)) {
+      if (memo.size >= 4) memo.clear();
+      memo.set(key, await this.#battle(party, foes, allies, basis));
+    }
+    return memo.get(key);
+  }
+
+  /**
+   * Бой по ходам, разыгранный много раз: отряд и те, кто за него, против врагов — с содействием, если оно посчитано.
+   * foes, allies — строки черновика; basis — отряд «сейчас» или «в полной силе». Содействие — если не выключено. Сложность — по исходу боя.
+   */
+  async #battle(party, foes, allies, basis = this.draft.basis, runs = 400) {
+    if (!party.length || !foes.length) return null;
+    const { A, B } = this.#units(party, await this.#read(foes), await this.#read(allies), basis);
+    // Своя раскладка содействия: выключающие умения (сон, удержание, изгнание) бой разыгрывает поштучно
+    const plan = this.draft.support === false ? null : planSupport({ A, B, discrete: true });
+    const maxOf = new Map(party.map((p) => [p.uuid, p.hp.max]));
+    const unit = (side) => (u) => {
+      // Содействие: бафф, помеха и время на них — средним за бой; временные хиты и прибавка к максимуму — в хитах
+      const s = plan?.state(side, u.key, "w");
+      const hp = s?.body?.hp ?? u.hp;
+      return {
+        key: u.key, name: u.name, side, camp: u.camp ?? null, pc: !!u.pc, qty: u.qty, hp,
+        max: Math.max(hp, u.pc ? maxOf.get(u.key) ?? hp : u.body?.hp ?? hp), enemy: s ? s.enemy : u.enemy, body: s?.body ?? u.body,
+        conc: plan?.concOf?.(side, u.key) ?? null, controls: plan?.controls?.(side, u.key) ?? [], slots: u.slots ?? {}, type: u.type ?? ""
+      };
+    };
+    const stats = simulate({ units: [...A.map(unit("A")), ...B.map(unit("B"))], heal: plan?.heal ?? null, plannedRounds: plan?.rounds ?? FIGHT_ROUNDS, runs });
+    return stats ? { stats, rating: battleRating(stats, this.draft.rules) } : null;
   }
 
   /** Содействие за весь бой: кто что применит и во сколько раз это меняет тяжесть боя */
@@ -362,6 +404,8 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
     const k = plan?.k ?? 1;
     const rFull = rate(foes, full, d.rules, party.length, relief, k);
     const rNow = rate(foes, now, d.rules, party.length, relief, k);
+    const battle = await this.#battleNow(party, foes, allies);
+    const other = battle ? await this.#battleNow(party, foes, allies, d.basis === "full" ? "now" : "full") : null;
     const enemyOf = new Map();
     const shots = await this.#shots(foes, party, allies);
     const kills = shots.rows.filter((r) => r.kill);
@@ -428,7 +472,7 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
           name: u.name, why: u.enemy ? u.enemy.notes.filter((n) => n !== "spellList" && n !== "anyAttack").map((n) => loc(`Note.${n}`)).join("; ") : loc("Note.missing")
         }))
       } : null,
-      draft: d, autoName: d.foes.length ? autoName(d.foes) : loc("Encounter.Untitled"),
+      battle, verdict: battle && party.length ? this.#verdict(battle, other, basisFull, avgPct) : null, draft: d, autoName: d.foes.length ? autoName(d.foes) : loc("Encounter.Untitled"),
       saved: !!(d.encounter && fromUuidSync(d.encounter)),
       pick: {
         targets: TARGETS[d.rules].map((t) => ({ id: t, label: loc(`Diff.${t}`), on: d.target[d.rules] === t })),
@@ -440,7 +484,9 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
         count: Bestiary.loaded ? fmt("Pick.Count", { n: num((await this.#pool()).length) }) : loc("Pick.NotLoaded"),
         variants: this.#variants?.map((v, i) => ({
           i, on: i === this.#taken, ...variantSides(v, stand),
-          info: fmt("Pick.Info", { xp: num(v.rating.value), label: loc(`Diff.${v.rating.label}`) }), outside: !v.inside,
+          info: v.battle ? fmt("Pick.InfoBattle", { label: loc(`Diff.${v.battle.rating.label}`), win: pct(v.battle.stats.win), down: pct(v.battle.stats.down), xp: num(v.rating.value) })
+            : fmt("Pick.Info", { xp: num(v.rating.value), label: loc(`Diff.${v.rating.label}`) }),
+          outside: !v.inside,
           solo: v.solo.join(", "), focus: v.focus.join(", "), unsure: v.unsure, safe: !v.kills.length && !v.unsure
         })) ?? null,
         empty: this.#variants?.length === 0,
@@ -534,6 +580,32 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
     const options = Object.entries(config).map(([id, c]) => ({ id, label: c.label ?? c, selected: cur.length === 1 && cur[0] === id }));
     options.sort((a, b) => a.label.localeCompare(b.label, game.i18n.lang));
     return { key, options, any: !cur.length, many: cur.length > 1 ? fmt("Pick.Many", { n: cur.length }) : null };
+  }
+
+  /**
+   * Вердикт по розыгрышу боя: ступень, где на шкале, и факты, из которых она сложилась.
+   * other — тот же бой для второго основания («в полной силе» / «сейчас»)
+   */
+  #verdict(b, other, basisFull, avgPct) {
+    const rules = this.draft.rules === "2014" ? 2014 : 2024;
+    const { stats: s, rating: r } = b;
+    const names = LABELS[rules];
+    const word = (n) => (n === "extreme" ? loc("Diff.beyond") : loc(`Diff.${n}`).toLowerCase());
+    const fell = s.fell.filter((f) => f.p >= 0.05).map((f) => `${splitName(f.name).name} ${pct(f.p)} %`).join(" · ");
+    const facts = [
+      { key: "win", icon: "fa-trophy", text: fmt("Verdict.Win", { win: pct(s.win), rounds: num(s.rounds, 1), roundsWord: loc(Number.isInteger(Math.round(s.rounds * 10) / 10) && Math.round(s.rounds) !== 1 ? "Verdict.RoundsMany" : "Verdict.Rounds") }) },
+      { key: "lost", icon: "fa-heart", text: [fmt("Verdict.Lost", { lost: pct(s.lost) }), s.slots !== null ? fmt("Verdict.Slots", { slots: pct(s.slots) }) : ""].filter(Boolean).join(", ") },
+      { key: "down", icon: "fa-user-injured", text: s.down >= 0.005 ? fmt("Verdict.Down", { down: pct(s.down) }) : loc("Verdict.NoDown"), sub: fell },
+      s.lose >= 0.005 || r.by === "lose" ? { key: "lose", icon: "fa-skull", text: fmt("Verdict.Lose", { lose: pct(s.lose) }) } : null,
+      s.stall >= 0.05 ? { key: "stall", icon: "fa-hourglass-half", text: fmt("Verdict.Stall", { stall: pct(s.stall), rounds: MAX_ROUNDS }) } : null
+    ].filter(Boolean).map((f) => ({ ...f, decided: f.key === r.by }));
+    return {
+      label: loc(`Diff.${r.label}`), cls: r.label,
+      zones: names.map((n) => ({ cls: n, cur: n === r.label, name: word(n) })),
+      pos: share(r.danger, names.length),
+      alt: other ? { text: basisFull ? fmt("Battle.AltNow", { pct: avgPct }) : loc("Battle.AltFull"), label: loc(`Diff.${other.rating.label}`), cls: other.rating.label } : null,
+      facts, tip: fmt("Verdict.Tip", { runs: num(s.runs) })
+    };
   }
 
   /** Шкала: ступени с названиями, числа на границах, метка опыта */
@@ -1024,7 +1096,7 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
     const sided = d.vs || keep.length > 0;
     const opts = {
       pool: await this.#pool(), thresholds: d.basis === "full" ? full : now, rules: d.rules, partySize: party.length,
-      target: d.target[d.rules], composition: d.composition, count: d.safeFirst ? 150 : sided ? 60 : 10,
+      target: d.target[d.rules], composition: d.composition, count: d.safeFirst ? 150 : sided ? 60 : 30,
       locked: d.vs ? lockedIn(flip ? "ally" : "foe") : this.#foes().filter((f) => f.locked),
       // Свои оттягивают часть врагов: в черновой прикидке — по опыту, точнее — после чтения
       ...(keep.length ? { relief: Math.round(keepXp * Store.tuning().allyRelief) } : {})
@@ -1041,21 +1113,40 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
     };
     const item = (x) => ({ name: x.entry.name, uuid: x.entry.uuid, qty: x.qty, xp: x.entry.xp, side: x.side, solo: (!!x.locked || !!x.kept) && !!x.entry.solo });
     const sides = (v) => [v.foes.filter((x) => isHostile(x, stand)).map(item), v.foes.filter((x) => !isHostile(x, stand)).map(item)];
-    // Содействие сдвигает оценку: по пробным вариантам узнаём, насколько, и целим подбор с поправкой
+    // Сложность заказывают на шкале боя: опыт — только черновая прикидка, каждый вариант разыгрывается.
+    // По пробным вариантам узнаём, сколько опыта этому отряду даёт заказанную ступень, и целим черновик туда
+    const band = targetBand(opts.target, d.rules);
+    const fight = (v, runs) => this.#battle(party, ...sides(v), d.basis, runs);
+    // Попал ли вариант в заказанную ступень — по розыгрышу боя
+    const judge = (v, b) => {
+      v.battle = b;
+      const dg = b?.rating.danger ?? -1;
+      v.inside = dg >= band.min && dg < band.max;
+      v.miss = v.inside ? 0 : dg < 0 ? Infinity : Math.min(Math.abs(dg - band.min), Math.abs(dg - band.max));
+    };
+    const rank = (v) => v.solo.length * 10 + v.focus.length * 2 + (v.unsure ? 25 : 0);
+    const scaled = (k) => opts.thresholds.map((t) => Math.max(1, Math.round(t * k)));
     let aim = 1;
-    if (d.support !== false) {
-      const probe = make({ ...opts, count: 6 }).slice(0, 6);
+    for (let step = 0; step < 3; step++) {
+      const probe = make({ ...opts, thresholds: scaled(aim), count: 6 }).slice(0, 6);
+      if (!probe.length) break;
       await Bestiary.prefetch(probe.flatMap((x) => x.foes.map((y) => y.entry.uuid)));
-      const ks = [];
-      for (const v of probe) ks.push((await this.#plan(party, ...sides(v)))?.k ?? 1);
-      ks.sort((a, b) => a - b);
-      if (ks.length) aim = 1 / Math.max(0.6, Math.min(1.6, ks[Math.floor(ks.length / 2)]));
+      const ds = [];
+      for (const v of probe) {
+        const b = await fight(v, 100);
+        if (b) ds.push(b.rating.danger);
+      }
+      if (!ds.length) break;
+      ds.sort((a, b) => a - b);
+      const med = ds[Math.floor(ds.length / 2)];
+      if (med >= band.min && med < band.max) break;
+      // Ступень на шкале боя — примерно треть опыта сверху или снизу
+      aim = Math.max(0.25, Math.min(4, aim * 1.35 ** Math.max(-3, Math.min(3, band.aim - med))));
     }
-    const variants = make({ ...opts, thresholds: opts.thresholds.map((t) => Math.round(t * aim)) });
+    const variants = make({ ...opts, thresholds: scaled(aim) });
     // Ищем безопасные, пока не наберётся пять; неразобранный урон безопасным не считаем
     const checked = [];
     let safe = 0, hits = 0;
-    const win = targetWindow(opts.target, opts.thresholds, d.rules);
     for (const [i, v] of variants.entries()) {
       // Существа читаем пачками: дальше нужного места не забегаем
       if (i % 30 === 0) await Bestiary.prefetch(variants.slice(i, i + 30).flatMap((x) => x.foes.map((y) => y.entry.uuid)));
@@ -1068,34 +1159,36 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
       v.unsure = list.some((x) => !x.enemy || x.enemy.notes.some((n) => ["multiattack", "noDamage"].includes(n)));
       // Столпы, призванное оружие и прочее без атак врагами не считаем
       v.blank = list.some((x, k) => !enemies[k].locked && (!x.enemy || x.enemy.notes.includes("noDamage")));
-      const k = (await this.#plan(party, foes, side))?.k ?? 1;
       // Отряд ни за кого, а враги стоят в обоих лагерях (без VS — закреплённые): их драка считается всё равно
       const feud = stand === "none" && enemies.some((x) => campOf(x) === "ally") && enemies.some((x) => campOf(x) === "foe");
       const mixed = d.vs || feud || side.length > 0;
-      if (mixed || k !== 1 || aim !== 1) {
-        // Подбирали по опыту; теперь, когда все прочитаны, считаем настоящий вклад союзника и содействие сторон
-        const xps = enemies.map((x) => ({ xp: x.entry.xp, qty: x.qty }));
-        const n = mixed ? (await this.#relief(foes, side, party.length, rate(xps, opts.thresholds, d.rules, party.length).value)).n : 0;
-        v.rating = rate(xps, opts.thresholds, d.rules, party.length, n, k);
-        v.inside = v.rating.value >= win.min && v.rating.value <= win.max;
-        v.miss = v.inside ? 0 : Math.min(Math.abs(v.rating.value - win.min), Math.abs(v.rating.value - win.max));
-      }
+      // Опыт по DMG — справкой на карточке; вклад союзника считаем, когда все прочитаны
+      const xps = enemies.map((x) => ({ xp: x.entry.xp, qty: x.qty }));
+      const n = mixed ? (await this.#relief(foes, side, party.length, rate(xps, opts.thresholds, d.rules, party.length).value)).n : 0;
+      v.rating = rate(xps, opts.thresholds, d.rules, party.length, n);
+      // Разыгрываем, только если вариант ещё может войти в пятёрку: при отсеве ваншота пятёрку держат те, у кого он реже
+      const top = d.safeFirst ? checked.filter((x) => x.inside).map(rank).sort((a, b) => a - b) : [];
+      if (top.length < 5 || rank(v) < top[4]) judge(v, await fight(v, 100));
+      else judge(v, null);
       checked.push(v);
-      if (!d.safeFirst && sided && v.inside && !v.blank && ++hits >= 8) break;
+      if (!d.safeFirst && v.inside && !v.blank && ++hits >= 8) break;
       if (v.inside && !v.kills.length && !v.unsure && ++safe >= 5) break;
     }
-    const rank = (v) => v.solo.length * 10 + v.focus.length * 2 + (v.unsure ? 25 : 0);
     const seen = checked.length;
     const solid = checked.filter((v) => !v.blank);
     if (solid.length >= 3) checked.splice(0, checked.length, ...solid);
-    if (sided) checked.sort((a, b) => (b.inside - a.inside) || (a.miss - b.miss));
-    if (d.safeFirst) checked.sort((a, b) => (b.inside - a.inside) || (rank(a) - rank(b)));
+    const order = d.safeFirst ? (a, b) => (b.inside - a.inside) || (rank(a) - rank(b)) : (a, b) => (b.inside - a.inside) || (a.miss - b.miss);
+    checked.sort(order);
     // Что вышло из просмотра: сколько исходов безопасны и кого не уберечь ни в одном
     const good = checked.filter((v) => v.inside && !v.kills.length && !v.unsure).length;
     const doomed = good || !checked.length ? [] : checked[0].kills.filter((n) => checked.every((v) => v.kills.includes(n)));
     const hp = new Map(party.map((p) => [p.name, pcTarget(p, d.basis === "full").hp]));
     this.#outcome = d.safeFirst ? { n: seen, safe: good, doomed: doomed.map((name) => ({ name, hp: hp.get(name) ?? 0 })) } : null;
-    return distinct(checked, stand).slice(0, 5);
+    // Показанные — тем же розыгрышем, что на вкладке «Бой»: числа на карточке совпадут с вердиктом после «Взять»
+    // Кто был на грани, после точного счёта может выпасть — берём с запасом
+    const shown = distinct(checked, stand).slice(0, 8);
+    for (const v of shown) judge(v, await fight(v, 400));
+    return shown.sort(order).slice(0, 5);
   }
 
   static #onTake(ev, el) {
