@@ -1,14 +1,10 @@
 /**
  * Окно «🔥 Encounter Mechanics» (ApplicationV2).
- * Вкладки: «Бой» (отряд слева, враги справа, вердикт сверху, подбор полкой внизу), «Содействие», «Библиотеки и фильтры», «Веса готовности», «Скопление тел».
+ * Вкладки: «Бой» (отряд слева, враги справа, вердикт сверху, подбор полкой внизу), «Содействие», «Библиотеки и фильтры», «Веса готовности».
  * VS: справа два лагеря лицом к лицу — «Одни» (side "foe") и «Другие» (side "ally"); отряд встаёт за любой или ни за кого (draft.stand).
  */
 
-import {
-  MODULE_ID, setting, selectedToken, defaultBodyActorName, getHp, getBossData, bodyTokensForBoss, ensureBoss, recalculateBossHp,
-  shedBodies, spawnBodies, advanceAllBodies, returnAdjacentBodies, rollShedCount, createDefaultBodyActor,
-  resetBoss, setRefresh
-} from "./body-cluster.mjs";
+import { MODULE_ID } from "./store.mjs";
 import { BUDGET_2024, LABELS, partyThresholds, rate, TARGETS } from "./core/difficulty.mjs";
 import { readiness, partyReadiness, classWeights } from "./core/readiness.mjs";
 import { CLASS_WEIGHTS, CLASS_DIE, PROGRESSION_WEIGHTS, CONDITION_FACTORS, DEFAULT_TUNING } from "./core/defaults.mjs";
@@ -31,6 +27,7 @@ const num = (v, digits = 0) => Number(v).toLocaleString(game.i18n.lang, { maximu
 const pct = (v) => Math.round(v * 100);
 const crText = (cr) => ({ 0.125: "1/8", 0.25: "1/4", 0.5: "1/2" }[cr] ?? String(cr ?? "—"));
 const WEIGHT_KEYS = ["hp", "hd", "slots", "res"];
+const TABS = ["battle", "support", "libs", "tuning"];
 const toneOf = (v) => (v >= 75 ? "good" : v >= 40 ? "mid" : v > 0 ? "low" : "zero");
 const share = (v, of) => Math.max(0, Math.min(100, v / of * 100));
 /** «+12 %» / «−8 %»; меньше полпроцента — пусто */
@@ -84,8 +81,7 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
       moveLib: EncounterMechanicsApp.#onMoveLib,
       reloadLib: EncounterMechanicsApp.#onReloadLib,
       resetFilters: EncounterMechanicsApp.#onResetFilters,
-      resetTuning: EncounterMechanicsApp.#onResetTuning,
-      boss: EncounterMechanicsApp.#onBoss
+      resetTuning: EncounterMechanicsApp.#onResetTuning
     }
   };
 
@@ -115,7 +111,7 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
       return null;
     }
     const app = (this.#instance ??= new EncounterMechanicsApp());
-    if (tab) app.#tab = tab;
+    if (TABS.includes(tab)) app.#tab = tab;
     app.render({ force: true });
     return app;
   }
@@ -131,11 +127,6 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
     if (!app?.rendered || !actor) return;
     const uuid = actor.uuid;
     if (app.draft.party.includes(uuid) || app.draft.foes.some((f) => f.uuid === uuid)) EncounterMechanicsApp.refresh();
-  }
-
-  static refreshBoss() {
-    const app = EncounterMechanicsApp.#instance;
-    if (app?.rendered && app.#tab === "boss") EncounterMechanicsApp.refresh();
   }
 
   get draft() {
@@ -376,14 +367,13 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
   async _prepareContext() {
     const ctx = {
       tab: this.#tab,
-      tabs: ["battle", "support", "libs", "tuning", "boss"].map((id) => ({ id, label: loc(`Tabs.${id}`), active: id === this.#tab })),
+      tabs: TABS.map((id) => ({ id, label: loc(`Tabs.${id}`), active: id === this.#tab })),
       is: { [this.#tab]: true }
     };
     if (this.#tab === "battle") Object.assign(ctx, await this.#battleContext());
     else if (this.#tab === "support") Object.assign(ctx, await this.#supportContext());
     else if (this.#tab === "libs") Object.assign(ctx, await this.#libsContext());
-    else if (this.#tab === "tuning") Object.assign(ctx, await this.#tuningContext());
-    else Object.assign(ctx, this.#bossContext());
+    else Object.assign(ctx, await this.#tuningContext());
     return ctx;
   }
 
@@ -735,32 +725,6 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
       })),
       exhaustion: pct(t.exhaustionStep), minor: pct(t.minorResource), ally: pct(t.allyRelief), support: pct(t.supportWeight),
       slots: t.slotCost.map((v, i) => ({ level: i + 1, v, name: `slotCost.${i}` }))
-    };
-  }
-
-  #bossContext() {
-    const token = selectedToken();
-    const boss = getBossData(token);
-    const hp = token?.actor ? getHp(token.actor) : null;
-    const rows = ["bodyActorName", "hpPerBody", "initialBodies", "shedFormula", "autoShedOnFastMove", "fastMoveDistance", "bodySpeed", "returnDistance"];
-    const key = (k) => k[0].toUpperCase() + k.slice(1);
-    return {
-      boss: {
-        name: token?.name ?? loc("App.NoSelection"), hp: hp?.value ?? "-", max: hp?.max ?? "-", base: boss?.baseMaxHp ?? "-",
-        attached: boss?.attachedBodies ?? 0, detached: token ? bodyTokensForBoss(token).length : 0,
-        settings: rows.map((k) => ({
-          label: loc(`Settings.${key(k)}.Short`),
-          value: k === "bodyActorName" ? defaultBodyActorName() : typeof setting(k) === "boolean" ? loc(setting(k) ? "App.Yes" : "App.No") : setting(k)
-        })),
-        actions: [
-          ["bind", "fa-link", "BindBoss"], ["dash", "fa-person-running", "Dash"], ["shedOne", "fa-minus", "ShedOne"], ["spawnOne", "fa-plus", "SpawnOne"],
-          ["advance", "fa-arrows-turn-to-dots", "AdvanceBodies"], ["returnAdjacent", "fa-compress", "ReturnAdjacent"],
-          ["recalc", "fa-calculator", "Recalculate"], ["reset", "fa-rotate-left", "Reset"]
-        ].map(([id, icon, label]) => ({ id, icon, label: loc(`Actions.${label}`) })),
-        creators: [
-          ["settings", "fa-cog", "OpenSettings"], ["createBody", "fa-user-plus", "CreateBodyActor"]
-        ].map(([id, icon, label]) => ({ id, icon, label: loc(`Actions.${label}`) }))
-      }
     };
   }
 
@@ -1284,22 +1248,6 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
     this.render();
   }
 
-  static async #onBoss(ev, el) {
-    const id = el.dataset.id;
-    if (id === "settings") return game.settings.sheet.render({ force: true });
-    if (id === "createBody") await createDefaultBodyActor();
-    else {
-      const token = selectedToken();
-      if (!token) return ui.notifications.warn(loc("Warnings.SelectBoss"));
-      const run = {
-        bind: () => ensureBoss(token), dash: () => shedBodies(token, rollShedCount()), shedOne: () => shedBodies(token, 1),
-        spawnOne: () => spawnBodies(token, 1), advance: () => advanceAllBodies(token), returnAdjacent: () => returnAdjacentBodies(token),
-        recalc: () => recalculateBossHp(token), reset: () => resetBoss(token)
-      };
-      await run[id]?.();
-    }
-    this.render();
-  }
 }
 
 /** Слева от черты «VS» — враги отряда, справа — те, кто за него; отряд ни за кого — лагеря как есть */
@@ -1373,4 +1321,3 @@ function markOpaque(img) {
   } catch { /* чужой сервер без CORS — оставляем как есть */ }
 }
 
-setRefresh(() => EncounterMechanicsApp.refreshBoss());

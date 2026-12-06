@@ -1,6 +1,6 @@
 /** Библиотеки ГМа: индексы компендиумов Actor и актёры мира. Документы целиком читаются только у выбранных. */
 
-import { MODULE_ID } from "./body-cluster.mjs";
+import { MODULE_ID } from "./store.mjs";
 import { dedupeKey, splitName, isGood, isProper } from "./core/names.mjs";
 import { resolveKeys } from "./core/library.mjs";
 import { xpForCr } from "./core/difficulty.mjs";

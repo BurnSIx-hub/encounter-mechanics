@@ -369,22 +369,4 @@
     </div>
   </div>
   {{/if}}
-
-  {{#if is.boss}}
-  <div class="em-page em-boss">
-    <div class="em-card"><h3>{{localize "encounter-mechanics.BodyCluster.Title"}}</h3><p class="em-muted">{{localize "encounter-mechanics.BodyCluster.Description"}}</p></div>
-    <div class="em-card"><h3>{{localize "encounter-mechanics.App.SelectedToken"}}</h3>
-      <div class="em-pairs">
-        <span>{{localize "encounter-mechanics.App.Token"}}</span><strong>{{boss.name}}</strong>
-        <span>{{localize "encounter-mechanics.App.Hp"}}</span><strong>{{boss.hp}} / {{boss.max}}</strong>
-        <span>{{localize "encounter-mechanics.App.BaseHp"}}</span><strong>{{boss.base}}</strong>
-        <span>{{localize "encounter-mechanics.App.Attached"}}</span><strong>{{boss.attached}}</strong>
-        <span>{{localize "encounter-mechanics.App.Detached"}}</span><strong>{{boss.detached}}</strong>
-      </div></div>
-    <div class="em-actions">{{#each boss.actions}}<button type="button" class="em-btn" data-action="boss" data-id="{{id}}"><i class="fas {{icon}}"></i> {{label}}</button>{{/each}}</div>
-    <div class="em-card"><h3>{{localize "encounter-mechanics.App.CurrentSettings"}}</h3>
-      <div class="em-pairs">{{#each boss.settings}}<span>{{label}}</span><strong>{{value}}</strong>{{/each}}</div></div>
-    <div class="em-actions">{{#each boss.creators}}<button type="button" class="em-btn" data-action="boss" data-id="{{id}}"><i class="fas {{icon}}"></i> {{label}}</button>{{/each}}</div>
-  </div>
-  {{/if}}
 </section>

@@ -1,16 +1,11 @@
 /** 🔥 Encounter Mechanics — точка входа: настройки, кнопки, крючки. */
 
-import {
-  MODULE_ID, registerBodyClusterSettings, shedBodies, advanceAllBodies, returnAdjacentBodies, ensureBoss,
-  createDefaultBodyActor
-} from "./body-cluster.mjs";
-import { registerStore } from "./store.mjs";
+import { MODULE_ID, registerStore } from "./store.mjs";
 import { EncounterMechanicsApp } from "./app.mjs";
 
 const openApp = (tab) => EncounterMechanicsApp.open(tab);
 
 Hooks.once("init", () => {
-  registerBodyClusterSettings();
   registerStore();
 });
 
@@ -26,10 +21,7 @@ Hooks.once("ready", () => {
   });
 
   if (!game.user.isGM) return;
-  game.encounterMechanics = {
-    open: openApp, shedBodies, advanceAllBodies, returnAdjacentBodies, ensureBoss,
-    createDefaultBodyActor
-  };
+  game.encounterMechanics = { open: openApp };
   game.modules.get(MODULE_ID).api = game.encounterMechanics;
 });
 
@@ -52,4 +44,3 @@ for (const hook of ["updateActor", "createItem", "updateItem", "deleteItem", "cr
   Hooks.on(hook, (doc) => EncounterMechanicsApp.onActorChanged(ownerActor(doc)));
 }
 Hooks.on("deleteActor", () => EncounterMechanicsApp.refresh());
-Hooks.on("controlToken", () => EncounterMechanicsApp.refreshBoss());

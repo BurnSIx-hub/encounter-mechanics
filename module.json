@@ -1,7 +1,7 @@
 {
   "id": "encounter-mechanics",
   "title": "🔥 Encounter Mechanics",
-  "description": "Encounter difficulty based on the party’s current state, a creature builder, a one-shot check and the Body Cluster boss.",
+  "description": "Encounter difficulty based on the party’s current state, a creature builder and a one-shot check.",
   "version": "0.5.0",
   "url": "https://github.com/BurnSIx-hub/encounter-mechanics",
   "manifest": "https://github.com/BurnSIx-hub/encounter-mechanics/releases/latest/download/module.json",

@@ -1,6 +1,6 @@
 /** Актёр «Столкновение» dnd5e: создать, обновить, расставить, прочитать обратно. */
 
-import { MODULE_ID } from "./body-cluster.mjs";
+import { MODULE_ID } from "./store.mjs";
 import { entryFromActor } from "./snapshot.mjs";
 import { standOf, packSides, unpackSides } from "./core/sides.mjs";
 

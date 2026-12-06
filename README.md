@@ -24,10 +24,6 @@
 
 Официальной формулы готовности нет, это оценка. Все доли по классам, цену ячеек, истощение и состояния можно править на вкладке. Вес костей хитов зависит от самой кости (к6 — 4, к8 — 6, к10 — 8, к12 — 10). Класса нет в списке — берётся строка по тому, как он колдует, и вес по его кости.
 
-## Скопление тел
-
-Босс из тел: быстрый ход или «Рывок» отрывает тела и снижает хиты, тела ползут обратно и сливаются с боссом. Выбери токен, нажми «Назначить выбранного боссом».
-
 ## Проверка
 
 ```
@@ -40,4 +36,4 @@ node tools/selftest.mjs
 
 ## English
 
-Foundry VTT 14 / dnd5e 6 module. Encounter difficulty by the party's current state (2024 budget or 2014 thresholds), a one-shot check, a creature builder over your own compendiums with filters, dnd5e Encounter actors, and the Body Cluster boss. Support is counted for both sides: buffs, auras, healing, reactions and hindrances are read from the sheets and dealt out over three rounds, then shift the enemy XP (weight is editable) and the first-round check. VS shows two sides of an ongoing fight as two camps facing each other; the party may side with either or with neither. Readiness is an estimate: there is no official formula, and every weight can be edited.
+Foundry VTT 14 / dnd5e 6 module. Encounter difficulty by the party's current state (2024 budget or 2014 thresholds), a one-shot check, a creature builder over your own compendiums with filters, and dnd5e Encounter actors. Support is counted for both sides: buffs, auras, healing, reactions and hindrances are read from the sheets and dealt out over three rounds, then shift the enemy XP (weight is editable) and the first-round check. VS shows two sides of an ongoing fight as two camps facing each other; the party may side with either or with neither. Readiness is an estimate: there is no official formula, and every weight can be edited.

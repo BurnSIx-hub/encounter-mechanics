@@ -1,6 +1,6 @@
 /** Что модуль помнит для мира: черновик боя, библиотеки, фильтры, веса. */
 
-import { MODULE_ID } from "./body-cluster.mjs";
+export const MODULE_ID = "encounter-mechanics";
 import { mergeTuning } from "./core/defaults.mjs";
 
 export const DEFAULT_DRAFT = {
