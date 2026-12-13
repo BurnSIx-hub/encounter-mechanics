@@ -133,6 +133,7 @@
   "encounter-mechanics.Tuning.Conditions": "Сколько остаётся при состоянии, %",
   "encounter-mechanics.Tuning.dead": "Мёртв",
   "encounter-mechanics.Tuning.Reset": "Вернуть по умолчанию",
+  "encounter-mechanics.Tuning.ResetCancel": "Отмена",
   "encounter-mechanics.Tuning.ResetAsk": "Все изменения весов будут потеряны. Вернуть значения по умолчанию?",
   "encounter-mechanics.Encounter.Folder": "🔥 Столкновения",
   "encounter-mechanics.Encounter.Untitled": "Новое столкновение",

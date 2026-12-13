@@ -133,6 +133,7 @@
   "encounter-mechanics.Tuning.Conditions": "What remains under a condition, %",
   "encounter-mechanics.Tuning.dead": "Dead",
   "encounter-mechanics.Tuning.Reset": "Restore Defaults",
+  "encounter-mechanics.Tuning.ResetCancel": "Cancel",
   "encounter-mechanics.Tuning.ResetAsk": "All weight changes will be lost. Restore the defaults?",
   "encounter-mechanics.Encounter.Folder": "🔥 Encounters",
   "encounter-mechanics.Encounter.Untitled": "New encounter",

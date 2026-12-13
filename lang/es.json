@@ -133,6 +133,7 @@
   "encounter-mechanics.Tuning.Conditions": "Lo que queda bajo un estado, %",
   "encounter-mechanics.Tuning.dead": "Muerto",
   "encounter-mechanics.Tuning.Reset": "Restaurar valores",
+  "encounter-mechanics.Tuning.ResetCancel": "Cancelar",
   "encounter-mechanics.Tuning.ResetAsk": "Se perderán todos los cambios de pesos. ¿Restaurar los valores por defecto?",
   "encounter-mechanics.Encounter.Folder": "🔥 Encuentros",
   "encounter-mechanics.Encounter.Untitled": "Nuevo encuentro",

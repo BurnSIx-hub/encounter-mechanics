@@ -1246,7 +1246,10 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
   }
 
   static async #onResetTuning() {
-    const yes = await DialogV2.confirm({ window: { title: loc("Tuning.Reset") }, content: `<p>${loc("Tuning.ResetAsk")}</p>` });
+    const yes = await DialogV2.confirm({
+      window: { title: loc("Tuning.Reset") }, position: { width: 480 }, content: `<p>${loc("Tuning.ResetAsk")}</p>`,
+      yes: { label: loc("Tuning.Reset") }, no: { label: loc("Tuning.ResetCancel") }
+    });
     if (!yes) return;
     await Store.save("tuning", {});
     this.render();
