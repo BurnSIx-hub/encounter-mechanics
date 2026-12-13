@@ -275,7 +275,7 @@ export async function snapshotEnemy(actor, { pc = false, now = false, nested = f
     // У персонажа в счёт идут подготовленные заклинания и надетое оружие
     if (pc && item.type === "spell" && item.system.level > 0 && item.system.canPrepare && !item.system.prepared) continue;
     try {
-      support.push(...supportOf(item, actor));
+      support.push(...await supportOf(item, actor));
     } catch (err) {
       console.warn("encounter-mechanics | умение не разобрано", item.name, err);
     }
@@ -607,7 +607,7 @@ function plusOf(item) {
 }
 
 /** Умения, которыми существо помогает своим или мешает чужим: баффы, лечение, помехи, реакции */
-function supportOf(item, actor) {
+async function supportOf(item, actor) {
   const out = [];
   if (!item.system?.activities) return out;
   const name = clean(item.name);
@@ -630,7 +630,8 @@ function supportOf(item, actor) {
     let rollData = null;
     const effects = [];
     for (const ref of refs) {
-      const e = ref.effect ?? item.effects?.get?.(ref._id);
+      // Эффект лежит в самом предмете или по ссылке (тогда getEffect отдаёт обещание)
+      const e = item.effects?.get?.(ref._id) ?? await Promise.resolve(ref.getEffect?.()).catch(() => null);
       if (!e || (e.type === "enchantment" && a.type !== "enchant")) continue;
       rollData ??= a.getRollData?.() ?? {};
       effects.push({ name: clean(e.name ?? ""), onSave: !!ref.onSave, statuses: Array.from(e.statuses ?? []), changes: changesOf(e, rollData), rounds: roundsOf(e.duration), aura: auraOf(e) });

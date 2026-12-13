@@ -273,6 +273,7 @@
   "encounter-mechanics.Warnings.NoStand": "The party hasn’t joined a side: drop the creature onto one of the sides.",
   "encounter-mechanics.Sup.Feud": "The party joins neither side: each helps only its own, and their attacks on each other are not counted here.",
   "encounter-mechanics.Verdict.Win": "Victory in {win}% of fights, about {rounds} {roundsWord}",
+  "encounter-mechanics.Verdict.RoundOne": "round",
   "encounter-mechanics.Verdict.Rounds": "rounds",
   "encounter-mechanics.Verdict.RoundsMany": "rounds",
   "encounter-mechanics.Verdict.Lost": "The party loses about {lost}% of its hit points",

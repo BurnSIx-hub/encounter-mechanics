@@ -582,8 +582,11 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
     const names = LABELS[rules];
     const word = (n) => (n === "extreme" ? loc("Diff.beyond") : loc(`Diff.${n}`).toLowerCase());
     const fell = s.fell.filter((f) => f.p >= 0.05).map((f) => `${splitName(f.name).name} ${pct(f.p)} %`).join(" · ");
+    // «около 1 раунда», «около 3 раундов», «около 3,5 раунда»
+    const n = Math.round(s.rounds * 10) / 10;
+    const roundsWord = loc(n === 1 ? "Verdict.RoundOne" : Number.isInteger(n) ? "Verdict.RoundsMany" : "Verdict.Rounds");
     const facts = [
-      { key: "win", icon: "fa-trophy", text: fmt("Verdict.Win", { win: pct(s.win), rounds: num(s.rounds, 1), roundsWord: loc(Number.isInteger(Math.round(s.rounds * 10) / 10) && Math.round(s.rounds) !== 1 ? "Verdict.RoundsMany" : "Verdict.Rounds") }) },
+      { key: "win", icon: "fa-trophy", text: fmt("Verdict.Win", { win: pct(s.win), rounds: num(s.rounds, 1), roundsWord }) },
       { key: "lost", icon: "fa-heart", text: [fmt("Verdict.Lost", { lost: pct(s.lost) }), s.slots !== null ? fmt("Verdict.Slots", { slots: pct(s.slots) }) : ""].filter(Boolean).join(", ") },
       { key: "down", icon: "fa-user-injured", text: s.down >= 0.005 ? fmt("Verdict.Down", { down: pct(s.down) }) : loc("Verdict.NoDown"), sub: fell },
       s.lose >= 0.005 || r.by === "lose" ? { key: "lose", icon: "fa-skull", text: fmt("Verdict.Lose", { lose: pct(s.lose) }) } : null,
