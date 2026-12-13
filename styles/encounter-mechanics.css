@@ -147,6 +147,7 @@
 .em-facts li { display: flex; gap: 8px; align-items: baseline; }
 .em-facts li > i { width: 14px; flex: none; text-align: center; color: var(--em-muted); font-size: 12px; }
 .em-facts li.decided > i { color: var(--c, #d9463f); }
+.em-facts li.em-warn-text > i { color: inherit; }
 .em-facts b { color: var(--em-bright); }
 .em-facts small { display: block; font-size: 12px; color: var(--em-muted); }
 .em-xp { font: 700 20px/1 var(--em-cond); margin-top: 6px; color: var(--em-text); }

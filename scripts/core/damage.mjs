@@ -533,6 +533,15 @@ export function turnMenu(enemy, target) {
   return { main, bonus, leg, single, once: onceDamage(enemy, target), scale: enemy.scale ?? 1, extra: enemy.extra ?? 0 };
 }
 
+const ANYONE = { ac: 10 };
+
+/** Нечем атаковать: за свой ход — ни удара, ни длящегося заклинания, ни призыва; кончившийся запас не считается */
+export function noAttacks(enemy) {
+  if (!enemy?.items) return true;
+  const m = turnMenu(enemy, ANYONE);
+  return !m.leg.length && ![...m.main, ...m.bonus].some((o) => (o.expected > 0 || o.persist) && (!o.pool || o.pool.n > 0));
+}
+
 /** Скольких накрывает умение, когда вокруг pool целей; repeat — зона, что держится: из неё выходят */
 function spreadOf(item, pool, repeat = false) {
   if (!(pool > 1)) return 1;

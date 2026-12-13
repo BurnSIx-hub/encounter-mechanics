@@ -2,7 +2,7 @@
 import { partyThresholds, rate, xpForCr, multiplier2014, targetWindow, BUDGET_2024, TARGETS } from "../scripts/core/difficulty.mjs";
 import { readiness, partyReadiness, blendWeights } from "../scripts/core/readiness.mjs";
 import { mergeTuning, CLASS_WEIGHTS, CLASS_DIE, DIE_WEIGHTS, PROGRESSION_WEIGHTS } from "../scripts/core/defaults.mjs";
-import { averageFormula, parseMultiattack, hitChance, saveChance, failChance, activityDamage, itemDamage, enemyRound, oneShotCheck, projectileCount, enemySustained, allyShare, feudShare, itemStrikes, turnMenu, areaTargets } from "../scripts/core/damage.mjs";
+import { averageFormula, parseMultiattack, hitChance, saveChance, failChance, activityDamage, itemDamage, enemyRound, oneShotCheck, projectileCount, enemySustained, allyShare, feudShare, itemStrikes, turnMenu, areaTargets, noAttacks } from "../scripts/core/damage.mjs";
 import { simulate, battleRating, place, targetBand } from "../scripts/core/battle.mjs";
 import { planSupport, readEffect } from "../scripts/core/support.mjs";
 import { campOf, standOf, isHostile, uniqueKeys, packSides, unpackSides } from "../scripts/core/sides.mjs";
@@ -658,6 +658,13 @@ ok(rep2 && rep2.cr !== 4, "исключённых не предлагает", re
   // Меню хода: у площадного удара есть предмет, у длящегося — повторы по цели
   const tm2 = turnMenu({ items: [fireball, guardians()], multi: null, legendary: 0 }, tgt);
   ok(tm2.main.every((o) => o.item) && tm2.main.find((o) => o.persist)?.persist.again[0].s.expected > 0, "варианты хода знают свой предмет и повторы", tm2.main.length);
+  // Нечем атаковать: пустой лист, кончились ячейки, только реакция или безвредное умение
+  const kit = (...items) => ({ items, multi: null, legendary: 0 });
+  const spent = (i) => ({ ...i, pool: { ...i.pool, n: 0 } });
+  eq([noAttacks(null), noAttacks(kit()), noAttacks(kit(spent(fireball), spent(guardians()), spent(fey())))], [true, true, true], "пустой лист и маг без ячеек — нечем атаковать");
+  eq([noAttacks(kit({ ...weak, timing: "reaction" })), noAttacks(kit({ ...weak, timing: "other" })), noAttacks(kit({ ...weak, acts: [] }))], [true, true, true], "реакция, довесок и умение без урона — не атака за ход");
+  eq([kit(weak), kit(spent(fireball), weak), kit(fireball), kit(guardians()), kit(fey()), kit({ ...weak, timing: "bonus" }), { ...kit({ ...weak, timing: "legendary" }), legendary: 3 }].map(noAttacks), Array(7).fill(false), "оружие, заклинание, длящееся, призыв, бонусное и легендарное — есть чем");
+  ok(sim([caster([spent(fireball)]), dummies(1, 10, biter)]).win === 0, "бой согласен: без ударов победы нет");
   // Контроль поштучно: удержание, сон, изгнание
   const ctl = (extra = {}) => ({
     id: "hp", item: "hp", name: "hp", timing: "action", slot: 2, pool: null, conc: true, spell: true, save: { ability: "wis", dc: 40 }, toHit: null,

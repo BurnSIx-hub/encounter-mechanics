@@ -64,7 +64,7 @@
         </div>
         <ul class="em-facts">
           {{#each verdict.facts}}
-          <li class="{{#if decided}}decided d-{{../verdict.cls}}{{/if}}"><i class="fa-solid {{icon}}"></i><span>{{#if decided}}<b>{{text}}</b> — {{localize "encounter-mechanics.Verdict.Decided"}}{{else}}{{text}}{{/if}}{{#if sub}}<small>{{sub}}</small>{{/if}}</span></li>
+          <li class="{{#if decided}}decided d-{{../verdict.cls}}{{/if}}{{#if warn}}em-warn-text{{/if}}"><i class="fa-solid {{icon}}"></i><span>{{#if decided}}<b>{{text}}</b> — {{localize "encounter-mechanics.Verdict.Decided"}}{{else}}{{text}}{{/if}}{{#if sub}}<small>{{sub}}</small>{{/if}}</span></li>
           {{/each}}
         </ul>
       </div>
@@ -116,6 +116,7 @@
               <div class="em-small em-muted em-sub">{{sub}}</div>
               <div class="em-rbar t-{{tone}}" data-tooltip-html="{{barTip}}" data-tooltip-direction="UP">{{#each bar}}<i style="flex:{{flex}}"><b style="width:{{fill}}%"></b></i>{{/each}}</div>
               {{#if hasWhy}}<div class="em-small em-why">{{#each factors}}<span class="em-bad">{{this}}</span>{{/each}}{{#if spent}}<span class="em-spent" data-tooltip="{{spent}}">{{spent}}</span>{{/if}}</div>{{/if}}
+              {{#if noAttacks}}<div class="em-small em-warn-text" data-tooltip="{{localize 'encounter-mechanics.Verdict.NoAttacksTip'}}"><i class="fa-solid fa-triangle-exclamation"></i> {{localize "encounter-mechanics.Battle.NoAttacks"}}</div>{{/if}}
               {{#if threat}}
               <div class="em-small em-thr"><i class="fa-solid {{threat.icon}}"></i> <span data-tooltip="{{threat.text}}">{{threat.text}}</span></div>
               <div class="em-fbar" data-tooltip="{{localize 'encounter-mechanics.Threat.Tip'}}"><i class="hp" style="width:{{threat.hpPct}}%"></i><i class="ex" style="width:{{threat.exPct}}%"></i><i class="mx" style="left:{{threat.mxPct}}%"></i></div>

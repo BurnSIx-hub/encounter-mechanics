@@ -8,7 +8,7 @@ import { MODULE_ID } from "./store.mjs";
 import { BUDGET_2024, LABELS, partyThresholds, rate, TARGETS } from "./core/difficulty.mjs";
 import { readiness, partyReadiness, classWeights } from "./core/readiness.mjs";
 import { CLASS_WEIGHTS, CLASS_DIE, PROGRESSION_WEIGHTS, CONDITION_FACTORS, DEFAULT_TUNING } from "./core/defaults.mjs";
-import { oneShotCheck, allyShare, feudShare, FIGHT_ROUNDS } from "./core/damage.mjs";
+import { oneShotCheck, allyShare, feudShare, noAttacks, FIGHT_ROUNDS } from "./core/damage.mjs";
 import { planSupport } from "./core/support.mjs";
 import { simulate, battleRating, targetBand, MAX_ROUNDS } from "./core/battle.mjs";
 import { campOf, standOf, isHostile, uniqueKeys } from "./core/sides.mjs";
@@ -462,7 +462,7 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
           name: u.name, why: u.enemy ? u.enemy.notes.filter((n) => n !== "spellList" && n !== "anyAttack").map((n) => loc(`Note.${n}`)).join("; ") : loc("Note.missing")
         }))
       } : null,
-      battle, verdict: battle && party.length ? this.#verdict(battle, other, basisFull, avgPct) : null, draft: d, autoName: d.foes.length ? autoName(d.foes) : loc("Encounter.Untitled"),
+      battle, verdict: battle && party.length ? this.#verdict(battle, other, basisFull, avgPct, party.filter((p) => noAttacks(p.fighter))) : null, draft: d, autoName: d.foes.length ? autoName(d.foes) : loc("Encounter.Untitled"),
       saved: !!(d.encounter && fromUuidSync(d.encounter)),
       pick: {
         targets: TARGETS[d.rules].map((t) => ({ id: t, label: loc(`Diff.${t}`), on: d.target[d.rules] === t })),
@@ -574,9 +574,9 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
 
   /**
    * Вердикт по розыгрышу боя: ступень, где на шкале, и факты, из которых она сложилась.
-   * other — тот же бой для второго основания («в полной силе» / «сейчас»)
+   * other — тот же бой для второго основания («в полной силе» / «сейчас»); idle — персонажи, которым нечем атаковать
    */
-  #verdict(b, other, basisFull, avgPct) {
+  #verdict(b, other, basisFull, avgPct, idle = []) {
     const rules = this.draft.rules === "2014" ? 2014 : 2024;
     const { stats: s, rating: r } = b;
     const names = LABELS[rules];
@@ -590,7 +590,8 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
       { key: "lost", icon: "fa-heart", text: [fmt("Verdict.Lost", { lost: pct(s.lost) }), s.slots !== null ? fmt("Verdict.Slots", { slots: pct(s.slots) }) : ""].filter(Boolean).join(", ") },
       { key: "down", icon: "fa-user-injured", text: s.down >= 0.005 ? fmt("Verdict.Down", { down: pct(s.down) }) : loc("Verdict.NoDown"), sub: fell },
       s.lose >= 0.005 || r.by === "lose" ? { key: "lose", icon: "fa-skull", text: fmt("Verdict.Lose", { lose: pct(s.lose) }) } : null,
-      s.stall >= 0.05 ? { key: "stall", icon: "fa-hourglass-half", text: fmt("Verdict.Stall", { stall: pct(s.stall), rounds: MAX_ROUNDS }) } : null
+      s.stall >= 0.05 ? { key: "stall", icon: "fa-hourglass-half", text: fmt("Verdict.Stall", { stall: pct(s.stall), rounds: MAX_ROUNDS }) } : null,
+      idle.length ? { key: "idle", icon: "fa-triangle-exclamation", warn: true, text: fmt("Verdict.NoAttacks", { names: idle.map((p) => splitName(p.name).name).join(", ") }), sub: loc("Verdict.NoAttacksTip") } : null
     ].filter(Boolean).map((f) => ({ ...f, decided: f.key === r.by }));
     return {
       label: loc(`Diff.${r.label}`), cls: r.label,
@@ -650,7 +651,7 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
       uuid: p.uuid, name: p.name, img: p.img, alt: p.alt, pct: v, tone: toneOf(v), down: p.ready.factors.some((x) => x.key === "down"),
       sub: [p.classes.map((c) => `${c.name} ${c.levels}`).join(" / ") || fmt("Ready.Level", { n: p.level }), fmt("Ready.AC", { n: p.ac })].join(" · "),
       hpText: fmt("Ready.HP", { v: p.hp.value, m: p.hp.max, t: p.hp.temp ? ` +${p.hp.temp}` : "" }),
-      bar, barTip: tips.join("<br>"), factors, spent: spent.join(", "), hasWhy: factors.length > 0 || spent.length > 0, threat
+      bar, barTip: tips.join("<br>"), factors, spent: spent.join(", "), hasWhy: factors.length > 0 || spent.length > 0, threat, noAttacks: noAttacks(p.fighter)
     };
   }
 
