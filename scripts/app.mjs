@@ -447,7 +447,7 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
         : stand === "none" ? (one.length && two.length ? fmt("Battle.Feud", { n: num(relief) }) : loc("Battle.FeudOne"))
           : !foes.length ? (allies.length ? loc("Battle.NoEnemy") : "")
             : !allies.length ? "" : share ? fmt("Battle.ReliefShare", {
-              n: num(relief), dmg: num(Math.round(share.damage)), hp: num(share.hp), dealt: pct(share.dealt), taken: pct(share.taken), rounds: FIGHT_ROUNDS
+              n: num(relief), dmg: num(Math.round(Math.min(share.damage, share.hp))), hp: num(share.hp), dealt: pct(share.dealt), taken: pct(share.taken), rounds: FIGHT_ROUNDS
             }) : fmt("Battle.Relief", { n: num(relief) }),
       hasFoes: foes.length > 0, hasAny: d.foes.length > 0,
       shot: foes.length && party.length ? {

@@ -188,7 +188,7 @@
 .em-pc.s-focus .em-thr { color: #f0a476; } .em-pc.s-focus .em-fbar { --d: var(--em-high); }
 .em-pc.s-shot .em-thr, .em-pc.s-down .em-thr { color: #ff8d86; }
 .em-pc.s-shot .em-fbar, .em-pc.s-down .em-fbar { --d: #e2463f; }
-.em-cap { display: flex; justify-content: space-between; gap: 8px; margin-top: 6px; color: var(--em-muted); white-space: nowrap; }
+.em-cap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 8px; margin-top: 6px; color: var(--em-muted); white-space: nowrap; }
 .em-cap b { color: var(--em-bright); }
 .em-pc-x { position: absolute; top: 4px; left: 4px; opacity: 0; border-radius: 50%; background: rgba(0, 0, 0, 0.55); padding: 2px 6px; }
 .em-pc:hover .em-pc-x, .em-pc-x:focus-visible { opacity: 1; }
