@@ -1094,10 +1094,12 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
     };
     const rank = (v) => v.solo.length * 10 + v.focus.length * 2 + (v.unsure ? 25 : 0);
     const scaled = (k) => opts.thresholds.map((t) => Math.max(1, Math.round(t * k)));
-    let aim = 1;
+    let aim = 1, lastAim = 1;
     for (let step = 0; step < 3; step++) {
       const probe = make({ ...opts, thresholds: scaled(aim), count: 6 }).slice(0, 6);
-      if (!probe.length) break;
+      // На этом опыте подобрать нечего (у босса со свитой между ступенями ПО бывают дыры) — назад, к шагу с вариантами
+      if (!probe.length) { aim = lastAim; break; }
+      lastAim = aim;
       await Bestiary.prefetch(probe.flatMap((x) => x.foes.map((y) => y.entry.uuid)));
       const ds = [];
       for (const v of probe) {
@@ -1111,7 +1113,9 @@ export class EncounterMechanicsApp extends HandlebarsApplicationMixin(Applicatio
       // Ступень на шкале боя — примерно треть опыта сверху или снизу
       aim = Math.max(0.25, Math.min(4, aim * 1.35 ** Math.max(-3, Math.min(3, band.aim - med))));
     }
-    const variants = make({ ...opts, thresholds: scaled(aim) });
+    let variants = make({ ...opts, thresholds: scaled(aim) });
+    // Последний шаг калибровки не пробовался — если на нём пусто, берём опыт, на котором варианты были
+    if (!variants.length && aim !== lastAim) variants = make({ ...opts, thresholds: scaled(lastAim) });
     // Ищем безопасные, пока не наберётся пять; неразобранный урон безопасным не считаем
     const checked = [];
     let safe = 0, hits = 0;

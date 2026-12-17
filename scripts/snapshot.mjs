@@ -195,10 +195,15 @@ function castings(item, actor, now = false) {
   if (item.type === "spell" && item.system.method === "ritual" && !item.system.linkedActivity) return [];
   if (item.type !== "spell" || !(item.system.level > 0) || item.system.linkedActivity) return base;
   if (!CONFIG.DND5E.spellcasting?.[item.system.method]?.slots) return base;
-  const slots = Object.entries(actor.system.spells ?? {})
-    .map(([key, s]) => ({ key, level: Number(s?.level ?? key.replace(/\D/g, "")) || 0, n: Number(now ? s?.value : s?.max) || 0 }))
-    .filter((s) => s.n > 0 && s.level >= item.system.level).sort((a, b) => b.level - a.level).slice(0, 3);
-  return slots.map((s) => ({ up: s.level - item.system.level, slot: { key: `slot.${s.key}`, n: s.n } }));
+  // Ячейки договора — в общий запас своего круга, как в helperOf: иначе бой по ходам тратит их дважды
+  const byLevel = new Map();
+  for (const [key, s] of Object.entries(actor.system.spells ?? {})) {
+    const level = Number(s?.level ?? key.replace(/\D/g, "")) || 0;
+    const n = Number(now ? s?.value : s?.max) || 0;
+    if (n > 0 && level >= item.system.level) byLevel.set(level, (byLevel.get(level) ?? 0) + n);
+  }
+  const slots = [...byLevel].map(([level, n]) => ({ level, n })).sort((a, b) => b.level - a.level).slice(0, 3);
+  return slots.map((s) => ({ up: s.level - item.system.level, slot: { key: `slot.spell${s.level}`, n: s.n } }));
 }
 
 function actsOf(item, up = 0, slot = null, now = false) {
@@ -518,10 +523,13 @@ function describe(routines, refs) {
 /** Запись библиотеки из документа (перетащили или уже в столкновении) */
 export function entryFromActor(actor) {
   const s = actor.system;
-  const { name, en } = splitName(actor.name);
+  const own = splitName(actor.name);
+  const name = own.name;
+  // Перевод Babele: английское имя — в флаге; ключ тот же, что у записи библиотеки (toEntry)
+  const en = own.en || splitName(actor.flags?.babele?.originalName ?? "").en;
   const cr = s.details?.cr ?? null;
   return {
-    uuid: actor.uuid, key: dedupeKey(actor.name), name, en,
+    uuid: actor.uuid, key: dedupeKey(en || actor.name), name, en,
     img: subjectImage(actor.img, actor.prototypeToken?.texture?.src), alt: fallbackImage(actor.prototypeToken?.texture?.src),
     cr, xp: cr === null ? 0 : xpForCr(cr, CONFIG.DND5E.CR_EXP_LEVELS), type: s.details?.type?.value ?? "", size: s.traits?.size ?? "",
     alignment: s.details?.alignment ?? "", good: isGood(s.details?.alignment)
@@ -746,8 +754,8 @@ export async function snapshotFighter(actor, { now = false } = {}) {
   let attacks = 1;
   for (const item of actor.items) {
     if (item.type !== "feat") continue;
-    const tag = `${item.system.identifier ?? ""} ${item.name}`;
-    for (const [re, n] of EXTRA_ATTACK) if (re.test(tag)) attacks = Math.max(attacks, n);
+    // identifier и имя — порознь: «^extra-attack$» на склейке не совпадёт
+    for (const [re, n] of EXTRA_ATTACK) if (re.test(item.system.identifier ?? "") || re.test(item.name)) attacks = Math.max(attacks, n);
     if (SNEAK.test(item.system.identifier ?? "") || SNEAK.test(item.name)) {
       const acts = actsOf(item).acts.filter((a) => a.damage.length);
       if (acts.length) snap.once = [{ damage: acts[0].damage }];
