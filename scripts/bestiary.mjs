@@ -78,7 +78,9 @@ class BestiaryClass {
     const D = CONST.TOKEN_DISPOSITIONS;
     const out = [];
     for (const a of game.actors) {
-      if (a.type !== "npc" || a.flags?.["item-piles"]?.data?.enabled) continue;
+      // Хранилища, кучи и торговцы — не враги. Новый флаг Gridventory главнее старого флага Item Piles (как и у самого Gridventory)
+      const gv = a.flags?.gridventory;
+      if (a.type !== "npc" || gv?.hiddenSystemActor || (gv?.storage ?? a.flags?.["item-piles"]?.data)?.enabled) continue;
       const { disposition, actorLink } = a.prototypeToken;
       const worldAlly = disposition === D.NEUTRAL || disposition === D.FRIENDLY;
       if (!worldAlly && (disposition !== D.HOSTILE || actorLink)) continue;
