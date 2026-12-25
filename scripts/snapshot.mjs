@@ -3,6 +3,7 @@
 import { averageFormula, parseMultiattack, projectileCount, enemyRound } from "./core/damage.mjs";
 import { dedupeKey, splitName, isGood } from "./core/names.mjs";
 import { xpForCr } from "./core/difficulty.mjs";
+import { creatureLimit, onlyOnTwenty } from "./core/riders.mjs";
 
 const REST_PERIODS = new Set(["sr", "lr", "day", "dawn", "dusk"]);
 const PLACEHOLDER = /mystery-man|^icons\/svg\/|^systems\/dnd5e\/(icons|tokens)\//i;
@@ -74,16 +75,19 @@ export function snapshotPC(actor) {
   };
 }
 
-/** Мелочи тела для расчёта содействия: иммунитеты к состояниям, ловкость, надет ли доспех */
+/** Вид существа; у персонажа без вида — гуманоид */
+const creatureOf = (actor) => actor.system.details?.type?.value || (actor.type === "character" ? "humanoid" : "");
+
+/** Мелочи тела: вид существа, для расчёта содействия — иммунитеты к состояниям, ловкость, надет ли доспех */
 function frameOf(actor) {
   const s = actor.system;
-  return { ci: Array.from(s.traits?.ci?.value ?? []), dex: Number(s.abilities?.dex?.mod) || 0, armored: !!s.attributes?.ac?.equippedArmor };
+  return { creature: creatureOf(actor), ci: Array.from(s.traits?.ci?.value ?? []), dex: Number(s.abilities?.dex?.mod) || 0, armored: !!s.attributes?.ac?.equippedArmor };
 }
 
 /** Для проверки на ваншот временные хиты — тоже хиты */
 export const pcTarget = (pc, full = false) => ({
   uuid: pc.uuid, name: pc.name, hp: full ? pc.hp.max : pc.hp.value + pc.hp.temp, ac: pc.ac, saves: pc.saves, dr: pc.dr, di: pc.di, dv: pc.dv,
-  ci: pc.ci ?? [], dex: pc.dex ?? 0, armored: !!pc.armored
+  creature: pc.creature ?? "", ci: pc.ci ?? [], dex: pc.dex ?? 0, armored: !!pc.armored
 });
 
 /* -------------------------------- Враг -------------------------------- */
@@ -206,11 +210,39 @@ function castings(item, actor, now = false) {
   return slots.map((s) => ({ up: s.level - item.system.level, slot: { key: `slot.spell${s.level}`, n: s.n } }));
 }
 
-function actsOf(item, up = 0, slot = null, now = false) {
+/** Описание вместе с тем, что в него вставлено: у зачарованного оружия свойства лежат по ссылке @Embed на сам предмет */
+async function fullText(item) {
+  const text = String(item.system.description?.value ?? "");
+  const uuids = [...text.matchAll(/@Embed\[(?:uuid=)?["']?([^\s\]"']+\.Item\.[^\s\]"'.]+)["']?[^\]]*\]/gi)].map((m) => m[1]);
+  const parts = await Promise.all([...new Set(uuids)].map(async (uuid) => {
+    try {
+      return String((await fromUuid(uuid))?.system?.description?.value ?? "");
+    } catch { return ""; }
+  }));
+  return [text, ...parts].join("<p></p>");
+}
+
+/** Есть ли у предмета то, что бьёт не всякого: довесок с уроном рядом с атакой */
+const hasExtras = (item) => {
+  const list = Array.from(item.system.activities ?? []);
+  return list.some((a) => a.type === "attack") && list.some((a) => (a.type === "save" || a.type === "damage") && a.damage?.parts?.length);
+};
+
+/** Слова, по которым узнаётся условие активности: её поля и описание предмета */
+function wordsOf(activity, text) {
+  return {
+    name: activity.name, condition: activity.activation?.condition, special: activity.target?.affects?.special, flavor: activity.description?.chatFlavor,
+    code: [activity.useConditionText, activity.effectConditionText], description: text,
+    formulas: text ? (activity.damage?.parts ?? []).map((p) => (p.custom?.enabled ? p.custom.formula : p.number && p.denomination ? `${p.number}d${p.denomination}` : "")) : []
+  };
+}
+
+function actsOf(item, up = 0, slot = null, now = false, text = "") {
   const acts = [];
   let bad = false;
   const list = Array.from(item.system.activities ?? []);
-  const hasAttack = list.some((a) => a.type === "attack");
+  const attacks = list.filter((a) => a.type === "attack").length;
+  const hasAttack = attacks > 0;
   // «Дверь в пространстве»: урон без спасброска рядом с телепортом — это урон себе при неудачном переносе
   const teleport = list.some((a) => a.type === "teleport");
   for (const a of list) {
@@ -235,6 +267,10 @@ function actsOf(item, up = 0, slot = null, now = false) {
     const uses = slot ? null : usesOf(item, a);
     const act = { kind: a.type, damage, timing, via: type, rider, cost: Number(a.activation?.value) || 1, pool: slot ?? (uses ? { key: uses.key, n: now ? uses.now : uses.n, recharge: uses.recharge || 0 } : null) };
     if (count > 1) act.times = count;
+    // «Погибель великана», «урон по нежити»: такой довесок (или вторая атака «по великану») не для любой цели
+    const only = rider ? creatureLimit(wordsOf(a, text)) : a.type === "attack" && attacks > 1 ? creatureLimit(wordsOf(a, "")) : null;
+    if (only) act.only = only;
+    if (rider && onlyOnTwenty(wordsOf(a, text))) act.n20 = true;
     // Область и несколько целей: в бою по ходам такой удар достаётся не одному
     const tpl = a.target?.template;
     if (tpl?.type) act.area = { type: tpl.type, size: Number(tpl.size) || 0 };
@@ -287,7 +323,8 @@ export async function snapshotEnemy(actor, { pc = false, now = false, nested = f
     if (pc && (item.type === "consumable" || (item.type === "weapon" && item.system.equipped === false))) continue;
     const ways = castings(item, actor, now);
     if (!ways.length) continue;
-    const [top, ...lower] = ways.map((c) => actsOf(item, c.up, c.slot, now));
+    const text = hasExtras(item) ? await fullText(item) : "";
+    const [top, ...lower] = ways.map((c) => actsOf(item, c.up, c.slot, now, text));
     const { acts } = top;
     if (top.bad) notes.add("formula");
     const attacks = Array.from(item.system.activities).filter((a) => a.type === "attack");
@@ -731,7 +768,7 @@ function helperOf(actor, support) {
   const abil = {};
   for (const [id, a] of Object.entries(s.abilities ?? {})) abil[id] = Number(a.mod) || 0;
   return {
-    support, traits: traitsOf(actor), slots, slotsNow, abil, prof: Number(s.attributes?.prof) || 2, type: s.details?.type?.value ?? (actor.type === "character" ? "humanoid" : ""),
+    support, traits: traitsOf(actor), slots, slotsNow, abil, prof: Number(s.attributes?.prof) || 2, type: creatureOf(actor),
     has: Array.from(actor.appliedEffects ?? actor.effects ?? []).filter((e) => !e.disabled).map((e) => clean(e.name ?? ""))
   };
 }

@@ -229,7 +229,9 @@ export function simulate(input) {
     const strike = (u, s, t) => {
       const r = rnd();
       const hit = r < s.p;
-      const raw = hit ? s.hit : s.miss;
+      let raw = hit ? s.hit : s.miss;
+      // Двадцатка — тоже попадание: тот же бросок, самый удачный его край
+      if (s.rare) for (const x of s.rare) if (r < x.p) raw += x.hit;
       hurt(t, raw * u.mult, raw);
       return hit && s.attack;
     };

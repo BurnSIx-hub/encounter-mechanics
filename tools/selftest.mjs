@@ -6,6 +6,7 @@ import { averageFormula, parseMultiattack, hitChance, saveChance, failChance, ac
 import { simulate, battleRating, place, targetBand } from "../scripts/core/battle.mjs";
 import { planSupport, readEffect } from "../scripts/core/support.mjs";
 import { campOf, standOf, isHostile, uniqueKeys, packSides, unpackSides } from "../scripts/core/sides.mjs";
+import { creatureLimit, suits, onlyOnTwenty } from "../scripts/core/riders.mjs";
 import { dedupeKey, splitName, isGood, isProper } from "../scripts/core/names.mjs";
 import { dedupe, filterEntries, resolveKeys } from "../scripts/core/library.mjs";
 import { buildVariants, buildVsVariants, replacementFor, COMPOSITIONS } from "../scripts/core/builder.mjs";
@@ -699,6 +700,133 @@ ok(rep2 && rep2.cr !== 4, "исключённых не предлагает", re
   ok(ban.rounds > 10 && ban.win > 0.9, "изгнанный возвращается, когда заклинание кончается", ban);
   const ban2 = sim([ctlCaster(banish), dummies(2, 40, biter)]), free2 = sim([ctlCaster(null), dummies(2, 40, biter)]);
   ok(ban2.lost < free2.lost, "изгнание одного из двух облегчает бой", [ban2.lost, free2.lost]);
+}
+
+/* --- Довески только по одному виду существ --- */
+{
+  const lim = (o) => creatureLimit(o);
+  // Молот грома [Hammer of Thunderbolts] у Раисы: имя активности, урон 999 и описание по ссылке
+  const hammerText = `<p>При попадании цель и каждое существо в пределах 30 футов должны пройти испытание Выносливости со СЛ 17.</p><p>Пока вы носите @UUID[Compendium.x.Item.y]{Пояс силы великана}, вы получаете пользу.</p><ul><li><p><strong>Погибель великана.</strong> Если при броске атаки этим оружием по Великану на d20 выпало 20, существо должно пройти испытание Выносливости со СЛ 17, при провале он умрёт.</p></li><li><p><strong>Мощь великанов.</strong> Ваше Значение Силы увеличивается на 4.</p></li></ul>`;
+  eq(lim({ name: "Погибель великана", formulas: ["999"], description: hammerText }), { in: ["giant"] }, "молот грома — только по великанам");
+  eq(lim({ name: "Погибель великана", formulas: ["999"] }), { in: ["giant"] }, "молот грома без описания — по имени");
+  eq(lim({ name: "Giants' Bane (On Crit)", formulas: ["d+1000"] }), { in: ["giant"] }, "молот грома по-английски");
+  // Имя ни о чём не говорит — вид под заголовком в описании
+  eq(lim({ name: "Смерть", formulas: ["999"], description: hammerText.replace("Погибель великана.", "Смерть.") }), { in: ["giant"] }, "вид — из абзаца с тем же заголовком");
+  eq(lim({ name: "Гибель", formulas: ["999"], description: hammerText }), { in: ["giant"] }, "999 — из предложения, где цель умирает");
+  eq(lim({ name: "Гибель", formulas: ["2d6"], description: hammerText }), null, "обычный урон к этому предложению не привязан");
+  // Поля самой активности
+  eq(lim({ name: "Урон", condition: "Если вы попадаете по Исчадию или Нежити" }).in, ["fiend", "undead"], "условие активности");
+  eq(lim({ name: "Урон", special: "Not construct or undead" }), { not: ["construct", "undead"] }, "особая цель: все, кроме");
+  eq(lim({ name: "Урон", special: "Нежить (или согласное существо, не являющееся Нежитью)" }), { in: ["undead"] }, "особая цель: нежить");
+  eq(lim({ name: "Урон", code: ['["undead", "fiend"].includes(target.raceOrType)'] }).in, ["fiend", "undead"], "условие Midi-QOL");
+  eq(lim({ name: "Урон", code: ['!["undead"].includes(target.raceOrType)'] }), { not: ["undead"] }, "условие Midi-QOL с отрицанием");
+  // Имена: оба перевода и английский
+  eq(lim({ name: "Урон по Бестиям и Нежити" }).in, ["fiend", "undead"], "«Бестия» у AG — исчадие");
+  eq(lim({ name: "Дополнительный урон метанием по конструкциям, элементалям и великанам" }).in, ["construct", "elemental", "giant"], "перечень видов");
+  eq(["Damage vs Dragon", "Giant", "Fiend or undead"].map((name) => lim({ name })?.in.join()), ["dragon", "giant", "fiend,undead"], "английские имена");
+  // Только описание: по предложению с той же формулой, и только по своей половине
+  const thrower = "<p>Когда вы попадаете этим оружием, оно наносит дополнительно [[/damage 1d8 force]] или, если цель — Великан, [[/damage 2d8 force]].</p>";
+  eq(lim({ name: "Дополнительный урон", formulas: ["2d8"], description: thrower }), { in: ["giant"] }, "2d8 — по великану");
+  eq(lim({ name: "Дополнительный урон", formulas: ["1d8"], description: thrower }), null, "1d8 — по любому");
+  eq(lim({ name: "Damage", formulas: ["2d6"], description: "<p>When you hit a fiend or an undead with this weapon, it takes an extra 2d6 radiant damage.</p>" }).in, ["fiend", "undead"], "английское описание");
+  // Обычные довески: слово-вид рядом, но не о цели
+  const free = [
+    { name: "Яд", formulas: ["2d6"], description: "<p>Цель получает дополнительно 2d6 урона ядом.</p>" },
+    { name: "Poison Save", condition: "When a creature is hit by this attack.", formulas: ["3d6"] },
+    { name: "Урон при разбеге", formulas: ["2d6"], description: "<p>Если чудовище переместилось хотя бы на 20 футов, цель получает дополнительно 2d6 урона.</p>" },
+    { name: "Дыхание дракона", formulas: ["2d6"], description: "<p>Меч вспыхивает и наносит дополнительно 2d6 урона огнём.</p>" },
+    { name: "Доп. урон", special: "Испуганное", formulas: ["1d10"], description: "<p>Оружие говорит на языке великанов и драконов. Испуганное существо получает 1d10 урона.</p>" },
+    { name: "Доп. урон при разбеге", code: ["target.traits.sizeNumeric <= 3"], formulas: ["2d6"] }
+  ];
+  eq(free.map(lim), free.map(() => null), "обычные довески не трогаем");
+  // Условие есть, а кого — не сказано
+  eq([lim({ name: "Damage vs Sworn Enemy" }), lim({ name: "Урон", code: ["target.raceOrType === chosen"] })], [{ in: [] }, { in: [] }], "условие не прочиталось");
+  eq([suits(null, ""), suits({ in: ["giant"] }, "Giant"), suits({ in: ["giant"] }, "humanoid"), suits({ in: ["giant"] }, ""), suits({ not: ["undead"] }, "undead"), suits({ not: ["undead"] }, "beast"), suits({ not: ["undead"] }, ""), suits({ in: [] }, "giant")],
+    [true, true, false, false, false, true, false, false], "подходит ли цель");
+
+  // Удар: молот 7+5, шанс 0,65; довесок 999, Тел Сл 17, бонус +0 — проваливает 80 %
+  const mace = (only) => ({ id: "h", timing: "action", weapon: true, acts: [atk(7, 5, 7), { kind: "save", dc: 17, ability: "con", onSave: "none", rider: true, damage: [{ dice: 0, flat: 999, types: ["force"] }], ...(only ? { only } : {}) }] });
+  const foe = (creature) => ({ hp: 120, ac: 15, saves: { con: 0 }, dr: [], di: [], dv: [], creature });
+  const giants = { in: ["giant"] }, clean = itemDamage({ acts: [atk(7, 5, 7)] }, foe("fiend"));
+  is(itemDamage(mace(giants), foe("fiend")).expected, clean.expected, "по исчадию довеска нет");
+  is(itemDamage(mace(giants), foe("fiend")).full, 12, "по исчадию нет и во «всё попало»");
+  is(itemDamage(mace(giants), foe("giant")).expected, clean.expected + 0.65 * 999 * 0.8, "по великану довесок есть");
+  is(itemDamage(mace(giants), foe("")).expected, clean.expected, "вид цели неизвестен — довеска нет");
+  is(itemDamage(mace(null), foe("fiend")).expected, clean.expected + 0.65 * 999 * 0.8, "обычный довесок — по любому");
+  is(itemStrikes(mace(giants), foe("fiend")).expected, clean.expected, "бой по ходам: по исчадию довеска нет");
+  is(itemStrikes(mace(giants), foe("giant")).expected, clean.expected + 0.65 * 999 * 0.8, "бой по ходам: по великану есть");
+  // Вторая атака «по великану» (Убийца великанов) не вытесняет обычную
+  const slayer = { acts: [atk(7, 5, 7), { ...atk(14, 5, 7), only: giants }] };
+  is(itemDamage(slayer, foe("beast")).expected, clean.expected, "атака «по великану» — не по зверю");
+  is(itemDamage(slayer, foe("giant")).expected, itemDamage({ acts: [atk(14, 5, 7)] }, foe("giant")).expected, "атака «по великану» — по великану");
+  // Весь бой: с исчадием — как без довеска, с великаном — короче
+  const fight = (creature, only, bare = false) => {
+    const h = mace(only);
+    if (bare) h.acts.pop();
+    const pc = { key: "r", name: "r", side: "A", pc: true, qty: 1, hp: 80, max: 80, enemy: { items: [h], multi: null, legendary: 0 }, body: { ...foe("humanoid"), hp: 80 } };
+    const boss = { key: "b", name: "b", side: "B", qty: 1, hp: 120, max: 120, enemy: { items: [{ id: "c", timing: "action", weapon: true, acts: [atk(7, 4, 6)] }], multi: null, legendary: 0 }, body: foe(creature) };
+    return simulate({ units: [pc, boss], runs: 200, seed: 7 });
+  };
+  const plainFight = fight("fiend", null, true), fiend = fight("fiend", giants), giant = fight("giant", giants);
+  eq([fiend.rounds, fiend.lost], [plainFight.rounds, plainFight.lost], "бой с исчадием — как без довеска");
+  ok(giant.rounds < fiend.rounds / 2, "бой с великаном — короче", [giant.rounds, fiend.rounds]);
+  // Содействие не теряет вид цели
+  const plan = planSupport({
+    A: [{ key: "r", name: "r", qty: 1, pc: true, hp: 80, enemy: { items: [mace(giants)], multi: null, legendary: 0 }, body: foe("humanoid"), support: [], traits: [], slots: {}, abil: {}, prof: 4, type: "humanoid", has: [] }],
+    B: [{ key: "b", name: "b", qty: 1, hp: 120, enemy: { items: [{ id: "c", timing: "action", acts: [atk(7, 4, 6)] }], multi: null, legendary: 0 }, body: foe("giant"), support: [], traits: [], slots: {}, abil: {}, prof: 4, type: "giant", has: [] }]
+  });
+  const A1 = plan.state("A", "r", "w"), B1 = plan.state("B", "b", "w");
+  eq([B1.body.creature, A1.enemy.items[0].acts[1].only], ["giant", giants], "содействие сохраняет вид цели и условие");
+}
+
+/* --- Довески только при 20 на кубике --- */
+{
+  const yes = [
+    { name: "Погибель великана", formulas: ["999"], description: "<p>Если при броске атаки по Великану на d20 выпало 20, существо должно пройти испытание, при провале он умрёт.</p>" },
+    { name: "Giants' Bane (On Crit)" }, { name: "Natural 20 Damage" }, { name: "Урон: крит" },
+    { name: "Урон", condition: "When you roll a 20 on an attack roll made with this weapon" },
+    { name: "Кража жизни", formulas: ["100"], description: "<p><strong>Кража жизни.</strong> Если при броске атаки на [[/r d20]] выпадает 20, оно должно пройти испытание. При провале оружие отделяет его жизненную силу.</p>" },
+    { name: "Похищение жизни", formulas: ["100"], description: "<p>Когда вы выбрасываете «20» на [[/r d20]], существо должно преуспеть в спасброске, иначе мгновенно умирает.</p>" },
+    { name: "Лезвие палача", formulas: ["3d6"], description: "<p>При Критическом ударе топор наносит дополнительно [[/damage 3d6 fire]].</p>" },
+    { formulas: ["6d8"], description: "<p>When you roll a 20 on the attack roll, you cut off one of the creature's heads. Such a creature instead takes an extra 6d8 slashing damage from the hit.</p>" }
+  ];
+  eq(yes.map(onlyOnTwenty), yes.map(() => true), "только при 20");
+  const no = [
+    { name: "Яд", condition: "When a creature is hit by this attack.", formulas: ["3d6"] },
+    { name: "Дополнительный урон по нежити", formulas: ["2d10"], description: "<p>Он наносит Критический удар при результате 19 или 20 на [[/r d20]] и наносит Нежити дополнительно [[/damage 2d10 slashing]].</p>" },
+    { name: "Урон при разбеге", condition: "Если кабан переместился не менее, чем на 20 фт.", formulas: ["1d6"], description: "<p>If it moved on 20 feet, extra 1d6.</p>" },
+    { name: "Power Strike", formulas: ["1d6"], description: "<p>The staff has 20 charges.</p><p>When you hit, extra 1d6 force damage.</p><p>On a 20, the staff regains 1d8 + 2 charges.</p>" },
+    { name: "Огонь", formulas: ["1d6"], description: "<p>Если выпало 20, цель горит. Когда вы попадаете, цель получает 1d6 урона огнём.</p>" }
+  ];
+  eq(no.map(onlyOnTwenty), no.map(() => false), "на каждом попадании");
+
+  // Молот 7+5, шанс 0,65, двадцатка 0,05; Тел +0 против Сл 17 — провал 0,8
+  const hammer = (extra) => ({ id: "h", timing: "action", weapon: true, acts: [atk(7, 5, 7), { kind: "save", dc: 17, ability: "con", onSave: "none", rider: true, damage: [{ dice: 0, flat: 999, types: ["force"] }], ...extra }] });
+  const giant = { hp: 120, ac: 15, saves: { con: 0 }, dr: [], di: [], dv: [], creature: "giant" };
+  const only = { in: ["giant"] }, base = itemDamage({ acts: [atk(7, 5, 7)] }, giant).expected;
+  // 0,05 × 0,8 × 120 хитов: убить дважды нельзя
+  is(itemDamage(hammer({ only, n20: true }), giant).expected, base + 4.8, "смерть при 20 — по хитам цели");
+  is(itemDamage(hammer({ only, n20: true }), giant).full, 12, "«всё попало» — без двадцатки");
+  is(itemStrikes(hammer({ only, n20: true }), giant).expected, base + 4.8, "бой по ходам: то же ожидание");
+  is(itemStrikes(hammer({ only, n20: true }), giant).hit, itemStrikes({ acts: [atk(7, 5, 7)] }, giant).hit, "обычный удар тяжелее не стал");
+  eq(itemStrikes(hammer({ only, n20: true }), { ...giant, creature: "beast" }).rare, undefined, "по зверю двадцатка ничего не даёт");
+  // С преимуществом двадцатка чаще: 1 − 0,95² = 0,0975
+  const adv = hammer({ only, n20: true }), plainAdv = { acts: [{ ...atk(7, 5, 7), adv: 1 }] };
+  adv.acts[0] = plainAdv.acts[0];
+  is(itemDamage(adv, giant).expected, itemDamage(plainAdv, giant).expected + 0.0975 * 0.8 * 120, "преимущество удваивает шанс");
+  // Обычный урон при 20: 0,05 × 14; половина при успехе: 0,05 × 14 × (0,8 + 0,1)
+  const extra = (o) => ({ acts: [atk(7, 5, 7), { rider: true, n20: true, damage: [{ dice: 14, flat: 0, types: ["slashing"] }], ...o }] });
+  is(itemDamage(extra({ kind: "damage" }), giant).expected, base + 0.7, "добавка при 20");
+  is(itemDamage(extra({ kind: "save", dc: 17, ability: "con", onSave: "half" }), giant).expected, base + 0.63, "добавка при 20 с половиной");
+
+  // Весь бой: доля побед одним ударом — шанс двадцатки с провалом, 0,04 (враг без ответа, один раунд хитов)
+  const fight = (item, hp = 1000) => simulate({
+    units: [{ key: "r", name: "r", side: "A", pc: true, qty: 1, hp: 80, max: 80, enemy: { items: [item], multi: null, legendary: 0 }, body: { ...giant, creature: "humanoid", hp: 80 } },
+      { key: "b", name: "b", side: "B", qty: 1, hp, max: hp, enemy: { items: [{ id: "c", timing: "action", weapon: true, acts: [atk(0, 1, 0)] }], multi: null, legendary: 0 }, body: { ...giant, hp } }], runs: 4000, seed: 11
+  });
+  // За 20 раундов хотя бы одна удачная двадцатка: 1 − 0,96²⁰ = 0,558; обычными ударами 1000 хитов не снять
+  is(fight(hammer({ only, n20: true }), 990).win, 1 - 0.96 ** 20, "бой: смерть выпадает со своим шансом", 0.03);
+  is(fight({ ...hammer({}), acts: [atk(7, 5, 7)] }, 990).win, 0, "без двадцатки столько хитов не снять");
 }
 
 console.log(`Пройдено ${passed}, провалов ${failed}`);

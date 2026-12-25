@@ -1,6 +1,7 @@
 /** Урон врагов за раунд: средние формул, мультиатака, ожидание против цели. */
 
 import { splitName } from "./names.mjs";
+import { suits } from "./riders.mjs";
 
 /* ------------------------------ Средние формул ------------------------------ */
 
@@ -318,8 +319,9 @@ function rollDamage(act, target) {
   return { dice, avg: dice + flat };
 }
 
-/** Одна активность против цели: ожидание и «всё попало» */
+/** Одна активность против цели: ожидание и «всё попало». act.only — по каким видам существ она действует («только по великанам»), target.creature — вид цели */
 export function activityDamage(act, target) {
+  if (!suits(act.only, target.creature)) return { expected: 0, full: 0, p: 0 };
   const v = singleHit(act, target);
   return act.times > 1 ? { ...v, expected: v.expected * act.times, full: v.full * act.times } : v;
 }
@@ -339,7 +341,8 @@ function singleHit(act, target) {
     const crit = m.a * 0.0975 + m.d * 0.0025 + m.n * 0.05;
     // Парализованного в упор бьют критом
     const sure = ranged ? 0 : (target.critMelee ?? 0);
-    return { expected: hit * avg + (crit + sure * Math.max(0, hit - crit)) * dice, full: avg, p: hit };
+    // n20 — шанс, что на кубике выпало 20: от него довески «только при 20»
+    return { expected: hit * avg + (crit + sure * Math.max(0, hit - crit)) * dice, full: avg, p: hit, n20: Math.min(crit, hit) };
   }
   if (act.kind === "save") {
     const bonus = target.saves?.[act.ability] ?? 0;
@@ -363,6 +366,18 @@ export function failChance(ability, dc, target, spell = false) {
 const ZERO = { expected: 0, full: 0, any: 0 };
 const best = (list) => list.reduce((a, b) => (b.expected > a.expected ? b : a), ZERO);
 
+/**
+ * Довесок «только при 20 на кубике» (act.n20): p — шанс за один удар, hit — урон, expected — средний за удар.
+ * «Умирает» записано уроном 999 — в среднем это не больше хитов цели
+ */
+function rareDamage(act, target, n20) {
+  const v = activityDamage(act, target);
+  // Спасбросок с половиной урона — средним: такой довесок ложится при любой двадцатке
+  const whole = !(v.expected > v.p * v.full + 1e-9);
+  const p = whole ? n20 * v.p : n20, hit = whole ? v.full : v.expected;
+  return { p, hit, expected: p * Math.min(hit, target.hp > 0 ? target.hp : Infinity) };
+}
+
 /** Предмет целиком: атака + довески на попадании (яд и т. п.); any — шанс, что удар достанет цель */
 export function itemDamage(item, target) {
   const main = item.acts.filter((a) => !a.rider);
@@ -373,6 +388,8 @@ export function itemDamage(item, target) {
   const p = top.p;
   let { expected, full } = top;
   for (const r of riders) {
+    // Во «всё попало» двадцатки нет, как нет и критов
+    if (r.n20) { expected += rareDamage(r, target, top.n20).expected; continue; }
     const v = activityDamage(r, target);
     expected += p * v.expected;
     full += v.full;
@@ -452,8 +469,8 @@ export function areaTargets(area, pool, aura = false) {
 
 /**
  * Предмет как удары для боя по ходам: n ударов, каждый с шансом p даёт hit, иначе miss.
- * Ожидание то же, что у itemDamage; крит и довески на попадании сидят в hit.
- * @returns {{n:number, p:number, hit:number, miss:number, attack:boolean, expected:number, area:object|null, targets:number}|null}
+ * Ожидание то же, что у itemDamage; крит и довески на попадании сидят в hit, а довески «только при 20» — отдельно в rare: [{p, hit}].
+ * @returns {{n:number, p:number, hit:number, miss:number, attack:boolean, expected:number, area:object|null, targets:number, rare?:object[]}|null}
  */
 export function itemStrikes(item, target) {
   const main = item.acts.filter((a) => !a.rider);
@@ -468,8 +485,10 @@ export function itemStrikes(item, target) {
   const area = top.a.area ?? null, targets = Math.max(1, top.a.targets || 1);
   if (top.a.kind === "attack") {
     let hit = p > 0 ? per / p : 0;
-    for (const r of item.acts.filter((x) => x.rider)) hit += activityDamage(r, target).expected;
-    return { n, p, hit, miss: 0, attack: true, expected: n * p * hit, area, targets };
+    const riders = item.acts.filter((x) => x.rider);
+    for (const r of riders) if (!r.n20) hit += activityDamage(r, target).expected;
+    const rare = riders.filter((r) => r.n20).map((r) => rareDamage(r, target, top.v.n20)).filter((x) => x.expected > 0);
+    return { n, p, hit, miss: 0, attack: true, expected: n * (p * hit + rare.reduce((s, x) => s + x.expected, 0)), area, targets, ...(rare.length ? { rare } : {}) };
   }
   const miss = p < 1 ? Math.max(0, (per - p * full) / (1 - p)) : 0;
   return { n, p, hit: full, miss, attack: false, expected: n * per, area, targets };
